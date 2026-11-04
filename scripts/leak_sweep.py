@@ -6,6 +6,9 @@ wide scan's device on branch "above" (w_b = w_a + w_p), the scan's pulse (sine_p
 m = 3, no plateau) at t_g = t_g0(|eta|_pk) = nominal_t_g, amp_scale 1, no carrier
 offset, no chirp, no DRAG -- nothing calibrated.
 
+A device with an ``exact_snail`` block (scripts/fit_exact_snail.py) is solved with the
+exact SNAIL potential (snail_solver/exact_coupler.py) instead of the g_n series.
+
 Leakage is measured in the DRESSED basis: the four computational states are the
 zero-pump eigenstates of H(0) with the most weight on |000>, |100>, |010>, |110> (mode
 order A, B, coupler). The bare-Fock leakage the scans report carries a static floor
@@ -79,18 +82,25 @@ def point(job, channels=None):
     if channels:
         from snail_solver.floquet_drag import attach
         attach(cpl, channels)
+    exact = dev.get("exact_snail")
+    if exact:                       # the exact SNAIL potential (exact_coupler.py)
+        from snail_solver.exact_coupler import ExactSnailCoupler, params_from_dict
+        cpl = ExactSnailCoupler.from_zhou(cpl, params_from_dict(exact))
     H = cpl.to_qutip_hamiltonian()
     # The solver runs in the interaction picture of H_lin = sum_i w_i n_i, so the
     # dressed states come from the LAB static Hamiltonian H_lin + anharm + sum g_n Xs^n
     # (the Floquet model's A_0 at |eta| = 0); in the frame they are e^{i H_lin t}|d>.
     lin = np.real(np.diag(sum(cpl.omega[m] * (cpl.ad_ops[m] @ cpl.a_ops[m])
                               for m in range(cpl.n_modes))))
-    m = model_from_coupler(cpl, w_p)
-    P = np.eye(m.H0.shape[0], dtype=complex)
-    H_static = m.H0.copy()
-    for k in range(1, max(m.g_n) + 1):
-        P = P @ m.Xs
-        H_static = H_static + m.g_n.get(k, 0.0) * P
+    if exact:
+        H_static = cpl.static_hamiltonian()
+    else:
+        m = model_from_coupler(cpl, w_p)
+        P = np.eye(m.H0.shape[0], dtype=complex)
+        H_static = m.H0.copy()
+        for k in range(1, max(m.g_n) + 1):
+            P = P @ m.Xs
+            H_static = H_static + m.g_n.get(k, 0.0) * P
     D = dressed_comp(cpl, H_static)
     dims = list(cpl.dims)
     occ_c = np.array([np.unravel_index(i, dims)[2] for i in range(int(np.prod(dims)))])
