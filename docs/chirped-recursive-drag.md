@@ -1,5 +1,10 @@
 # Chirped recursive DRAG
 
+> **2026-11-05:** `validate_recursive_drag.py`, `validate_engines.py`, `calibration_map.py`,
+> `scripts/run_wp_scan.sh` and the `slurm/` drivers cited below were removed (commit
+> "Move unused code into deprecated/"; recover them from git history). Run the
+> `subharmonic_gate_scan` commands directly.
+
 ## Progress (as of 2026-08-31)
 
 **Suite: 190 passed, 97 subtests — all 125 pre-existing tests still pass unmodified.**

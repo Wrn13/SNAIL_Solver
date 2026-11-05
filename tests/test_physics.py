@@ -816,30 +816,6 @@ class TestBareGatePipeline(unittest.TestCase):
             self.assertAlmostEqual(beats[1], 0.0, places=9)   # resonance at w_b = 5.60
 
 
-class TestPlotterSmoke(unittest.TestCase):
-    """Plotters must render from a synthetic summary (no QuTiP, no real run)."""
-
-    def test_bare_sweep_plot(self):
-        import csv as _csv
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "summary.csv")
-            with open(path, "w", newline="") as fh:
-                w = _csv.writer(fh)
-                w.writerow(["index", "kind", "wb_GHz", "nearest_beat_GHz", "F_avg",
-                            "n_coupler", "p_transfer", "drag"])
-                for i, wb in enumerate((5.55, 5.60, 5.65)):
-                    beat = 4.2 - 2 * (wb - 3.5)
-                    for drag in ("False", "True"):
-                        w.writerow([i, "target", wb, f"{beat:.6f}", 0.9, 0.05, 0.88, drag])
-            out = os.path.join(tmp, "fig.png")
-            env = dict(os.environ, MPLBACKEND="Agg")
-            p = subprocess.run([sys.executable, "-m", "snail_solver.plot_bare_sweep",
-                                "--csv", path, "--out", out], cwd=REPO_ROOT,
-                               capture_output=True, text=True, env=env)
-            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-            self.assertTrue(os.path.exists(out))
-
-
 class TestStarkChirp(unittest.TestCase):
     """The Stark-tracking seed rests on a Legendre projection; pin it to closed forms.
 
@@ -2274,20 +2250,6 @@ class TestEtaCacheAndCollisionChannels(unittest.TestCase):
         chs = collision_drag_channels(cfg, 5.0, 4.6, 7.0, 4.6, 0.4, n=3)
         self.assertTrue(all(abs(c.beat_GHz) >= 5e-3 for c in chs),
                         "a collapsed beat must be filtered out, not composed")
-
-    def test_validation_sweep_is_importable_and_scores_a_cell(self):
-        """Smoke: the Phase-7 harness runs a cell and reports the beats it used."""
-        from snail_solver.validate_recursive_drag import SCHEMES, _score_point
-        cfg = dict(self._cfg(), envelope="sine_power", envelope_m=3,
-                   envelope_rise_frac=0.5, qubit_levels=2, coupler_levels=3,
-                   spec_levels=2)
-        out = _score_point(cfg, 12.0, 4.75, 2,
-                           solver={"atol": 1e-7, "rtol": 1e-5, "nsteps": 50000})
-        self.assertTrue(np.isfinite(out["F"]))
-        self.assertEqual(out["n_channels_used"], len(out["beats_MHz"]))
-        self.assertGreaterEqual(out["corr_ratio"], 0.0)
-        self.assertEqual([lab for lab, _ in SCHEMES][0], "none")
-
 
 class TestPumpQuantaMapping(unittest.TestCase):
     """k per collision channel, and the chirp-aware DRAG safety test."""
@@ -4405,68 +4367,6 @@ class TestEmbeddedDeviceConfig(unittest.TestCase):
             self.assertEqual(got["qubit_freqs_GHz"], [4.7, 5.7])
             self.assertEqual(got["chirp_coeffs_GHz"], [])
             self.assertEqual(got["envelope"], "raised_cosine")
-
-    def test_post_chirp_runs_off_the_stored_copy_with_no_device(self):
-        """The reason the copy exists: validating a tune-up must not depend on a
-        file that has been edited since (or is on another machine entirely)."""
-        from unittest import mock
-        from snail_solver import post_chirp
-        from snail_solver.h5_io import save_doc
-        seen = {}
-
-        def fake_table(config, record, **kw):
-            seen["config"] = config
-            seen["record"] = record
-            return {"eta": [1.2], "residual_MHz": [0.1], "transfer_chirped": [0.99],
-                    "compare_flat": False, "rows": []}
-
-        with tempfile.TemporaryDirectory() as d:
-            run = save_doc(os.path.join(d, "run.h5"), self._tuneup_doc())
-            argv = ["post_chirp", "--from-tuneup", run]
-            with mock.patch("snail_solver.tune_up.post_chirp_table", fake_table), \
-                 mock.patch("snail_solver.device_utils.load_device") as m_load, \
-                 mock.patch.object(sys, "argv", argv):
-                post_chirp.main()
-            m_load.assert_not_called()                  # never read a device file
-            self.assertEqual(seen["config"]["coupler_levels"], 7)
-            self.assertEqual(seen["config"]["qubit_freqs_GHz"], [4.7, 5.7])
-            self.assertEqual(seen["record"]["target_eta"], 1.2)
-
-    def test_a_cli_override_is_what_gets_stored_and_reused(self):
-        """--coupler-levels changes what the solver ran, so it must be in the copy
-        and must still win when the copy is reused."""
-        from unittest import mock
-        from snail_solver import post_chirp
-        from snail_solver.h5_io import save_doc
-        seen = {}
-
-        def fake_table(config, record, **kw):
-            seen["config"] = config
-            return {"eta": [1.2], "residual_MHz": [0.1], "transfer_chirped": [0.99],
-                    "compare_flat": False, "rows": []}
-
-        with tempfile.TemporaryDirectory() as d:
-            run = save_doc(os.path.join(d, "run.h5"), self._tuneup_doc())
-            argv = ["post_chirp", "--from-tuneup", run, "--coupler-levels", "5"]
-            with mock.patch("snail_solver.tune_up.post_chirp_table", fake_table), \
-                 mock.patch.object(sys, "argv", argv):
-                post_chirp.main()
-            self.assertEqual(seen["config"]["coupler_levels"], 5)
-
-    def test_a_run_written_before_the_copy_says_so(self):
-        """An old file has no device group; the tool must ask for --device rather
-        than crash somewhere deep in the solver."""
-        from unittest import mock
-        from snail_solver import post_chirp
-        from snail_solver.h5_io import save_doc
-        with tempfile.TemporaryDirectory() as d:
-            run = save_doc(os.path.join(d, "old.h5"), self._tuneup_doc(device=False))
-            argv = ["post_chirp", "--from-tuneup", run]
-            with mock.patch.object(sys, "argv", argv), \
-                 mock.patch("sys.stderr", new_callable=io.StringIO) as err:
-                with self.assertRaises(SystemExit):
-                    post_chirp.main()
-            self.assertIn("--device is required", err.getvalue())
 
     def test_a_stored_sweep_run_carries_it_too(self):
         """One eta pulled out of a sweep file is a complete tune_up document, and

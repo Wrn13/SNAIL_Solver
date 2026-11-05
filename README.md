@@ -37,7 +37,7 @@ root (useful for putting batch output on scratch storage).
 ```
 devices/                 device JSONs (the tracked inputs)
 results/                 sweep + calibration output (gitignored)
-slurm/                   SLURM batch drivers
+scripts/                 run drivers (grid.sh, run_*.sh) and analysis/plot scripts
 src/snail_solver/        the package
 tests/                   QuTiP-free regression suite
 ```
@@ -69,7 +69,7 @@ reporting only the analytic collision map.
 ## The sweep CLI
 
 `run_sweep_zhou` is the batch driver, with a prepare/run/collect split so a grid
-can be spread over a SLURM array.
+can be spread over many processes.
 
 | Mode | Does | Needs QuTiP |
 | --- | --- | --- |
@@ -89,7 +89,7 @@ Two sweep kinds:
   subharmonic.
 
 Because `prepare` bakes its choices into `grid.json`, flags divide into
-prepare-time and run-time; `slurm/snail_sweep.slurm` documents which is which.
+prepare-time and run-time.
 
 ## Tools
 
@@ -114,12 +114,10 @@ prepare-time and run-time; `slurm/snail_sweep.slurm` documents which is which.
 | [stark_chirp](src/snail_solver/stark_chirp.py) | Legendre chirp that tracks the AC-Stark shift through the pulse |
 | [calibrate_gate](src/snail_solver/calibrate_gate.py) | End-to-end tune-up mirroring the experiment (frequency chevron, then Rabi) |
 | [find_stark_resonance](src/snail_solver/find_stark_resonance.py) | Locate the AC-Stark-shifted iSWAP resonance |
-| [calibration_map](src/snail_solver/calibration_map.py) | 2-D (pump offset × pump strength) landscape; can save an operating point |
 | [grape](src/snail_solver/grape.py) | Optimal control on the pump envelope vs. the DRAG baseline |
 
-`tune_up` and `calibration_map` answer the same question in opposite orders.
-`calibration_map` scans (offset, amp_scale) at a fixed length; `tune_up` *fixes* the
-peak drive |η| instead, which makes the pulse shape in normalized gate time
+`tune_up` *fixes* the peak drive |η| rather than scanning (offset, amp_scale) at a
+fixed length, which makes the pulse shape in normalized gate time
 independent of `t_g` and so decouples the frequency calibration from the length
 calibration — leaving the length as the only free parameter, as in the lab.
 
@@ -127,8 +125,7 @@ A run's outputs — the operating point, every chevron's traces, the figures dra
 from them, and a copy of the device configuration the solves actually ran with —
 go into ONE HDF5 file (`--out run.h5`), so a run is a single self-describing
 artefact: it cannot be separated from its own pictures, and it does not have to be
-re-interpreted against a device JSON that has been edited since (which is why
-`post_chirp --from-tuneup` no longer needs `--device`):
+re-interpreted against a device JSON that has been edited since:
 
 ```
 python -m snail_solver.h5_io results/run.h5                  # what is in there
@@ -136,8 +133,7 @@ python -m snail_solver.h5_io results/run.h5 --extract figs/  # the PNGs back out
 ```
 
 A sweep keeps every η's complete tune-up in the same file, each addressable on its
-own as `eta_sweep.h5:/runs/eta1p8` wherever a path is taken (`tune_up --replot`,
-`post_chirp --from-tuneup`). `--out name.json` still writes the old text format.
+own as `eta_sweep.h5:/runs/eta1p8` wherever a path is taken (`tune_up --replot`). `--out name.json` still writes the old text format.
 
 `tune_up_sweep` sits one level above both: it re-runs the entire tune-up at every
 `target_eta` — new Rabi sweep, new chirp, new offset, new length — and scores the
@@ -174,68 +170,25 @@ in [docs/chirped-recursive-drag.md](docs/chirped-recursive-drag.md) (Addendum 5)
 | Module | Purpose |
 | --- | --- |
 | [plot_results](src/snail_solver/plot_results.py) | Spectator-sweep figures (infidelity, leakage, heatmap vs. Delta) |
-| [plot_bare_sweep](src/snail_solver/plot_bare_sweep.py) | 1-D bare-gate sweep (infidelity + coupler occupation) |
-| [plot_fidelity_map](src/snail_solver/plot_fidelity_map.py) | 2-D allocation heatmaps, DRAG on vs. off |
 | [plot_allocation](src/snail_solver/plot_allocation.py) | Frequency-allocation diagram: *where* the collisions are |
 | [spectator_audit](src/snail_solver/spectator_audit.py) | Channel audit: *how strong* each parasitic process is |
 | [spectroscopy](src/snail_solver/spectroscopy.py) | Power-vs-frequency spectroscopy map |
-| [stark_vs_detuning](src/snail_solver/stark_vs_detuning.py) | How the Stark-shifted resonance moves as a spectator is walked |
 | [subharmonic_convergence](src/snail_solver/subharmonic_convergence.py) | Coupler levels vs distance from the SNAIL subharmonic: *how far must the gate be detuned before a truncated model is trustworthy* |
 | [subharmonic_gate_scan](src/snail_solver/subharmonic_gate_scan.py) | Gate quality vs pump offset from a qubit's OWN subharmonic (`w_p = w_a/2 + delta`) and vs drive strength: *what does the calibration do as `2 w_p` lands on a qubit, and how hard can the pump be driven* |
 | [open_system](src/snail_solver/open_system.py) | Leakage-aware iSWAP fidelity with T1/T2 (`mesolve` + collapse operators): *what the gate achieves*, for confirming a winner the closed-system scan picked out |
-| [calibration_plots](src/snail_solver/calibration_plots.py) | The chevron figure that shows the Stark shift explicitly |
-| [validate_engines](src/snail_solver/validate_engines.py) | Measure the JAX engine against the QuTiP reference |
 
 Every one takes `--help`.
 
-## Batch (SLURM)
+## Running scans
 
-Submit from the repo root, so `devices/`, `results/` and `slurm/` resolve.
+Scans run detached on the lcs-akj boxes through `scripts/grid.sh` and the
+`scripts/run_*.sh` drivers; each calls `scripts/provenance.sh` before solving.
 
-The whole pipeline — prepare on the login node, then a point array, then collect,
-then plot, chained with `--dependency=afterok`:
+### One box
 
-```bash
-./slurm/submit_sweep.sh target alloc_v1 -- \
-    --sweep target --device evan_device.json --drags false,true \
-    --wb-GHz 3.8,3.9,4.0 --spec-min-GHz 3.1 --spec-max-GHz 6.1 --spec-step-GHz 0.1
-```
-
-Or drive the array directly:
-
-```bash
-uv run python -m snail_solver.run_sweep_zhou prepare --sweep target ... --outdir alloc
-OUTDIR=results/alloc sbatch --array=0-269 slurm/snail_sweep.slurm   # prepare prints this line
-uv run python -m snail_solver.run_sweep_zhou missing --outdir results/alloc
-uv run python -m snail_solver.run_sweep_zhou collect --outdir results/alloc
-```
-
-`RUNNER` names a **module**, not a file: `RUNNER=snail_solver.run_sweep_zhou`.
-`CODE_DIR` overrides the working directory and should point at the repo root.
-Each script's header documents its own environment knobs; the examples in them
-are tuned to the device they name and run as written.
-
-| Script | Purpose |
-| --- | --- |
-| `snail_sweep.slurm` | The point array (also `MODE=local` to pool on one node) |
-| `snail_collect.slurm` / `snail_plot.slurm` | Post-processing stages |
-| `submit_sweep.sh` | Chain all of the above |
-| `snail_calibrate_gate.slurm` | Per-device gate tune-up |
-| `snail_tune_up.slurm` / `submit_tune_up.sh` | Hardware-order tune-up (fast explore → exact confirm) |
-| `snail_calibration_map.slurm` / `snail_gpu_scan.slurm` | Calibration landscape (CPU / GPU) |
-| `snail_subharmonic.slurm` | Truncation convergence vs subharmonic detuning (resumable; run `DRY=1` first) |
-| `snail_stark.slurm` / `snail_stark_detuning.slurm` | Stark resonance and its detuning dependence |
-| `snail_grape.slurm` | Single-point optimal control |
-| `snail_spectroscopy.slurm` | Sharded spectroscopy map |
-| `snail_eta_scan.slurm` | DRAG gain vs. pump strength |
-
-### Without SLURM (one box)
-
-`subharmonic_gate_scan` has no SLURM script: it runs detached on a single machine,
-which is where the GH200 work happens. `scripts/run_wp_scan.sh` forwards its
-arguments to the module under `setsid nohup`, pins BLAS to one thread per process
-(the tune-up already fans its chevron out over a process pool, so unpinned BLAS
-thrashes), and prints a PID and a log path:
+`subharmonic_gate_scan` runs detached on a single machine, which is where the GH200
+work happens. Pin BLAS to one thread per process (the tune-up already fans its
+chevron out over a process pool, so unpinned BLAS thrashes):
 
 ```bash
 # always first: solves nothing, prints the drive-feasibility table and the
@@ -244,11 +197,13 @@ uv run python -m snail_solver.subharmonic_gate_scan \
     --device 4Gate4.5SNAIL.json --offsets=-0.1:0.1:21 \
     --target-etas 0.6,0.8,1.0,1.2 --dry-run
 
-scripts/run_wp_scan.sh --device 4Gate4.5SNAIL.json --offsets=-0.1:0.1:21 \
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 setsid nohup \
+uv run python -m snail_solver.subharmonic_gate_scan \
+    --device 4Gate4.5SNAIL.json --offsets=-0.1:0.1:21 \
     --target-etas 0.6,0.8,1.0,1.2 --amp-points 41 --coupler-levels 7 \
     --t1-us 50 --t2-us 50 --open-system 3 \
     --column-workers 8 --jobs 8 \
-    --out wpscan_band.h5 --plot figs/wpscan_band.png
+    --out wpscan_band.h5 --plot figs/wpscan_band.png > wpscan_band.log 2>&1 &
 ```
 
 `--target-etas` is the drive/speed axis (`t_g = 2A/eta`). `--amp-points` /
