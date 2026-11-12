@@ -424,6 +424,14 @@ class TransmonQuarticCoupler:
         fv = self.frequency_vector()
         dims = [self.dims, self.dims]
         H: List[Any] = []
+        # one eta evaluation per (tone, t), shared by every term's coefficient
+        cache: Dict[int, Tuple[float, complex]] = {}
+
+        def eta_of(tone: int, t: float) -> complex:
+            hit = cache.get(tone)
+            if hit is None or hit[0] != t:
+                hit = cache[tone] = (t, complex(self.eta(tone, t)))
+            return hit[1]
         for groups in self.term_groups().values():
             for (carrier, sig), op in groups.items():
                 Om = float(np.asarray(carrier) @ fv)
@@ -433,10 +441,10 @@ class TransmonQuarticCoupler:
                     continue
 
                 def coeff(t, Om=Om, sig=sig, **kw):
-                    v = np.exp(-1j * Om * t)
+                    v = complex(np.exp(-1j * Om * t))
                     for tone, conj in sig:
-                        e = self.eta(tone, t)
-                        v *= np.conj(e) if conj else e
+                        e = eta_of(tone, t)
+                        v *= e.conjugate() if conj else e
                     return v
                 H.append([q, coeff])
         return qt.QobjEvo(H)
