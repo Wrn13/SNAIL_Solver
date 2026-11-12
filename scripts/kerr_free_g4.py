@@ -11,6 +11,20 @@ diagonalized and g4 is solved so that the DRESSED coupler's self-Kerr
 
 vanishes. w_b = w_a + w_p on branch "above", so K is solved at several w_p.
 
+Leading order (bare coupler, H = w_s s^dag s + g3 X^3 + g4 X^4, X = s + s^dag): the g4 term
+gives K = +12 g4 at first order, g3 gives -60 g3^2 / w_s at second order, so K = 0 at
+g4 = 5 g3^2 / w_s (3.83 MHz here). The full dressed solve is needed because higher orders
+and the qubits' participation move it (3.48 MHz bare coupler, 3.54 MHz with the qubits).
+
+References:
+  N. E. Frattini et al., "3-wave mixing Josephson dipole element", Appl. Phys. Lett. 110,
+    222603 (2017), arXiv:1702.00869 -- the SNAIL and its Kerr-free flux point.
+  V. V. Sivak et al., "Kerr-free three-wave mixing in superconducting quantum circuits",
+    Phys. Rev. Applied 11, 054060 (2019), arXiv:1902.10232 -- K = 0 from cancelling the
+    first-order g4 Kerr against the second-order g3 Kerr.
+  A. Baskov, D. K. Weiss, S. M. Girvin, arXiv:2501.07784 -- the exact SNAIL model
+    (scripts/fit_exact_snail.py), whose flux is solved for the same dressed K = 0.
+
 Usage:  kerr_free_g4.py [--wp 0.3,1.25,1.6,1.85,2.4] [--levels 24] [--out JSON]
 """
 import argparse

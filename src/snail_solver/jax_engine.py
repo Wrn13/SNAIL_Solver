@@ -233,6 +233,14 @@ def _shape_at(spec_tone: Dict[str, Any], params: Dict[str, Any], t: Any,
     support = xp.where((t >= 0.0) & (t <= t_g), 1.0, 0.0)
     if spec_tone["kind"] == "ConstantPulse":
         return (0.0 * xp.asarray(t)) if deriv else support
+    if spec_tone["kind"] == "SinePowerRamp":
+        # was missing (fixed 2026-11-11): a SinePowerRamp fell through to the Hann branch
+        # below, so the engine played a raised cosine instead of the sine-power ramp
+        jet = _sine_power_shape_jet(spec_tone, params, t, p, xp, 1 if deriv else 0, support)
+        return jet[1] if deriv else jet[0]
+    if spec_tone["kind"] not in ("RaisedCosine", "IQFourierEnvelope"):
+        raise NotImplementedError(f"jax_engine has no shape for envelope kind "
+                                  f"{spec_tone['kind']!r}")
     # Hann shape, shared by RaisedCosine and IQFourierEnvelope
     S = 0.5 * (1.0 - xp.cos(TWO_PI * t / t_g))
     dS = 0.5 * (TWO_PI / t_g) * xp.sin(TWO_PI * t / t_g)

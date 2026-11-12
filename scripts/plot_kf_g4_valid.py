@@ -1,0 +1,164 @@
+"""Leakage maps of the g4 scan with the overheated-coupler points marked / removed.
+
+"Overheated" = the 16-level row's top_max > THRESH (population in the top coupler level at
+some time in the pulse): the coupler climbed to the truncation edge, so the row is not
+converged in coupler levels (see levels_check/ for the 24/32-level re-runs).
+
+Reads OUT/g4_*/ and OUT/lowwp/g4_*/ rows (whatever exists), writes
+  OUT/figs/g4_leak_overheated.png   leakage map, overheated points blotted red
+  OUT/figs/g4_leak_valid.png        the same map with overheated points removed (white)
+  OUT/figs/g4_leak_threshold.png    green where leakage < --good (1e-2), black elsewhere
+Cells not computed yet are light grey.
+
+Usage:  plot_kf_g4_valid.py OUT [--thresh 1e-3]
+"""
+import argparse
+import glob
+import json
+import os
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.colors as mcolors  # noqa: E402
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+from matplotlib.patches import Patch  # noqa: E402
+
+KF = 3.54
+
+
+def load(out):
+    data = {}
+    for d in glob.glob(os.path.join(out, "g4_*")):
+        g = os.path.basename(d)
+        g4 = float(g.split("_")[1].replace("p", "."))
+        for f in (glob.glob(os.path.join(d, "s*of*.jsonl"))
+                  + glob.glob(os.path.join(out, "lowwp", g, "s*of*.jsonl"))):
+            for line in open(f):
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if "leak" in r:
+                    data.setdefault(g4, {})[round(r["w_p_GHz"], 3)] = (r["leak"], r["top_max"])
+    return data
+
+
+def kerr(out):
+    try:
+        t = json.load(open(os.path.join(out, "kerr_table.json")))
+        return {round(r["g4_MHz"], 2): np.mean(list(r["K_MHz"].values())) for r in t["rows"]}
+    except (OSError, ValueError):
+        return {}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("out")
+    ap.add_argument("--thresh", type=float, default=1e-3)
+    ap.add_argument("--good", type=float, default=1e-2, help="green below this leakage")
+    a = ap.parse_args()
+    data, K = load(a.out), kerr(a.out)
+    g4s = np.array(sorted(data))
+    ws = np.array(sorted({w for v in data.values() for w in v}))
+    w0, w1 = 0.010, 2.000
+    wgrid = np.round(np.arange(w0, w1 + 5e-4, 0.001), 3)
+    col = {w: i for i, w in enumerate(wgrid)}
+    L = np.full((len(g4s), len(wgrid)), np.nan)
+    T = np.full_like(L, np.nan)
+    for i, g in enumerate(g4s):
+        for w, (lk, tp) in data[g].items():
+            if w in col:
+                L[i, col[w]], T[i, col[w]] = lk, tp
+    have = ~np.isnan(L)
+    hot = have & (T > a.thresh)
+    n, nh = int(have.sum()), int(hot.sum())
+
+    ew = np.r_[wgrid - 0.0005, wgrid[-1] + 0.0005]
+    eg = np.r_[g4s[0] - 0.025, (g4s[1:] + g4s[:-1]) / 2, g4s[-1] + 0.025]
+    norm = mcolors.LogNorm(1e-4, 1)
+    cmap = plt.get_cmap("magma_r").copy()
+    tk = sorted([g for g in g4s if abs(g * 2 - round(g * 2)) < 1e-6 and abs(g - KF) > 0.2] + [KF])
+
+    def frame(title, fname, mask_hot, blot):
+        fig, ax = plt.subplots(figsize=(14, 7.5))
+        ax.set_facecolor("#e6e6e6")                       # not computed yet
+        Z = np.ma.masked_invalid(np.maximum(L, 1e-6))
+        if mask_hot:
+            Z = np.ma.masked_where(hot | ~have, Z)
+        pm = ax.pcolormesh(ew, eg, Z, norm=norm, cmap=cmap, shading="flat", rasterized=True)
+        if mask_hot:                                      # removed points: white, not grey
+            W = np.ma.masked_where(~hot, np.ones_like(L))
+            ax.pcolormesh(ew, eg, W, cmap=mcolors.ListedColormap(["white"]), shading="flat",
+                          rasterized=True)
+        if blot:
+            R = np.ma.masked_where(~hot, np.ones_like(L))
+            ax.pcolormesh(ew, eg, R, cmap=mcolors.ListedColormap(["#e0201b"]), alpha=0.9,
+                          shading="flat", rasterized=True)
+        fig.colorbar(pm, ax=ax, label="leakage (uncalibrated gate)", pad=0.01)
+        ax.axhline(KF, color="#2a78d6", lw=0.9, ls="--")
+        ax.set_yticks(tk)
+        ax.set_yticklabels([f"{g:.2f}" + (f"  (K {K[round(g, 2)]:+.0f})" if round(g, 2) in K else "")
+                            for g in tk], fontsize=8)
+        ax.set_ylabel("g4 (MHz)   (K = coupler self-Kerr, MHz)")
+        ax.set_xlabel("ω_p (GHz)")
+        ax.set_xlim(w0 - 0.0005, w1 + 0.0005)
+        ax.set_ylim(eg[0], eg[-1])
+        handles = [Patch(color="#e6e6e6", label="not computed yet")]
+        if blot:
+            handles.insert(0, Patch(color="#e0201b", label=f"overheated coupler ({nh} of {n} points)"))
+        if mask_hot:
+            handles.insert(0, Patch(facecolor="white", edgecolor="0.6",
+                                    label=f"overheated, removed ({nh} of {n} points)"))
+        handles.append(plt.Line2D([], [], color="#2a78d6", ls="--", label="Kerr-free g4 = 3.54 MHz"))
+        ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(0, -0.08), ncol=3,
+                  frameon=False, fontsize=9)
+        ax.set_title(title, fontsize=11)
+        fig.tight_layout()
+        p = os.path.join(a.out, "figs", fname)
+        fig.savefig(p, dpi=150)
+        plt.close(fig)
+        print("->", p)
+
+    os.makedirs(os.path.join(a.out, "figs"), exist_ok=True)
+    sub = (f"|η| = 2.0, 16 coupler levels; overheated = population in the top coupler level "
+           f"> {a.thresh:g} during the pulse")
+    frame("Uncalibrated gate leakage vs ω_p and g4, overheated couplers in red\n" + sub,
+          "g4_leak_overheated.png", mask_hot=False, blot=True)
+    frame("Uncalibrated gate leakage vs ω_p and g4, valid (not overheated) points only\n" + sub,
+          "g4_leak_valid.png", mask_hot=True, blot=False)
+
+    # binary map: leakage < good -> green, else black; not computed -> grey
+    good = have & (L < a.good)
+    B = np.ma.masked_where(~have, np.where(good, 1.0, 0.0))
+    fig, ax = plt.subplots(figsize=(14, 7.5))
+    ax.set_facecolor("#e6e6e6")
+    ax.pcolormesh(ew, eg, B, cmap=mcolors.ListedColormap(["#111111", "#1fa64a"]), vmin=0, vmax=1,
+                  shading="flat", rasterized=True)
+    ax.axhline(KF, color="#2a78d6", lw=0.9, ls="--")
+    ax.set_yticks(tk)
+    ax.set_yticklabels([f"{g:.2f}" + (f"  (K {K[round(g, 2)]:+.0f})" if round(g, 2) in K else "")
+                        for g in tk], fontsize=8)
+    ax.set_ylabel("g4 (MHz)   (K = coupler self-Kerr, MHz)")
+    ax.set_xlabel("ω_p (GHz)")
+    ax.set_xlim(w0 - 0.0005, w1 + 0.0005)
+    ax.set_ylim(eg[0], eg[-1])
+    ng = int(good.sum())
+    handles = [Patch(color="#1fa64a", label=f"leakage < {a.good:g}  ({ng} of {n} points, {ng / max(n, 1):.1%})"),
+               Patch(color="#111111", label=f"leakage ≥ {a.good:g}"),
+               plt.Line2D([], [], color="#2a78d6", ls="--", label="Kerr-free g4 = 3.54 MHz")]
+    if n < have.size:
+        handles.insert(2, Patch(color="#e6e6e6", label="not computed yet"))
+    ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(0, -0.08), ncol=4,
+              frameon=False, fontsize=9)
+    ax.set_title(f"Uncalibrated gate: where leakage < {a.good:g}, vs ω_p and g4\n"
+                 f"|η| = 2.0, 16 coupler levels, no calibration (sin³ pulse, t_g = 69.4 ns)", fontsize=11)
+    fig.tight_layout()
+    pth = os.path.join(a.out, "figs", "g4_leak_threshold.png")
+    fig.savefig(pth, dpi=150)
+    plt.close(fig)
+    print("->", pth)
+
+
+if __name__ == "__main__":
+    main()
