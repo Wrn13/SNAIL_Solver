@@ -6,7 +6,7 @@ Two panels vs coupler levels, error against the 28-level run:
 Thin grey: each test point. Black: the worst over the points that count. Dashed orange: the
 3 w_p ~ w_s coupler-heating points (n_c ~ 6-8, broken gates), shown but excluded.
 
-Usage:  plot_levels_eta2.py [DIR]   (default results/levels_convergence_eta2_2026-11-06)
+Usage:  plot_levels_eta2.py [DIR]   (default results/levels/levels_convergence_eta2_2026-11-06)
 """
 import json
 import os
@@ -23,7 +23,7 @@ FLOOR = 1e-8
 
 
 def main():
-    out = sys.argv[1] if len(sys.argv) > 1 else "results/levels_convergence_eta2_2026-11-06"
+    out = sys.argv[1] if len(sys.argv) > 1 else "results/levels/levels_convergence_eta2_2026-11-06"
     runs = {}
     for line in open(os.path.join(out, "kerrfree.jsonl")):
         r = json.loads(line)

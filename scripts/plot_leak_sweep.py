@@ -232,7 +232,7 @@ def figure(data, path, lo=None, hi=None, res=None, coupler=None):
 
 
 def main():
-    out = sys.argv[1] if len(sys.argv) > 1 else "results/leak_sweep_2026-10-29"
+    out = sys.argv[1] if len(sys.argv) > 1 else "results/leak_sweeps/leak_sweep_2026-10-29"
     data = load(out)
     res = load_resonances(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2] != "-" else None
     coupler = load_coupler_bands(sys.argv[3]) if len(sys.argv) > 3 else None

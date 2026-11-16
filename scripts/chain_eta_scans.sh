@@ -23,7 +23,7 @@ for n in 05 06 07 08; do
 done
 export HOSTS="${hosts[*]}"
 NC=$(nproc --all)
-KF=results/kerrfree_eta_2026-11-05
+KF=results/leak_sweeps/kerrfree_eta_2026-11-05
 EX=results/exact_snail_eta_2026-11-05
 BANDS=0.40:0.50:0.002,1.19:1.34:0.002,1.50:1.75:0.002,1.80:1.95:0.002
 

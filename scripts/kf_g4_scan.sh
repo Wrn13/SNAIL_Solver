@@ -20,7 +20,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 ts() { date '+%F %T'; }
-OUT=${OUT:-results/kf_g4_scan_eta2_2026-11-10}
+OUT=${OUT:-results/g4_scan/kf_g4_scan_eta2_2026-11-10}
 G4S=${G4S:-"3.54 $(seq -f %.2f 2.50 0.05 4.50 | tr '\n' ' ')"}
 hosts=()
 for n in 05 06 07 08; do

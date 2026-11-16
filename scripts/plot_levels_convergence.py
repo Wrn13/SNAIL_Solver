@@ -9,7 +9,7 @@ level present is the reference instead, and a min-levels table is printed: per L
 worst |leak(L) - leak(ref)| / max(leak(ref), 1e-6) and |transfer(L) - transfer(ref)| over the
 points (the 1e-6 floor keeps a relative error at leak ~ 1e-10 from deciding the answer).
 
-Usage:  plot_levels_convergence.py [DIR]   (default results/levels_convergence_2026-11-05)
+Usage:  plot_levels_convergence.py [DIR]   (default results/levels/levels_convergence_2026-11-05)
 """
 import glob
 import json
@@ -72,7 +72,7 @@ def table(m, runs, ref, lmax):
 
 
 def main():
-    out = sys.argv[1] if len(sys.argv) > 1 else "results/levels_convergence_2026-11-05"
+    out = sys.argv[1] if len(sys.argv) > 1 else "results/levels/levels_convergence_2026-11-05"
     models = [m for m in LC.MODELS if os.path.exists(os.path.join(out, f"{m}.jsonl"))]
     fig, axes = plt.subplots(2, len(models), figsize=(5.2 * len(models), 7.6),
                              sharex=True, squeeze=False)

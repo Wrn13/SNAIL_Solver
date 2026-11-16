@@ -37,8 +37,8 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 import numpy as np
 
 FLOOR_GHZ = 0.005
-# LEAK_DEVICE overrides it (e.g. the Kerr-free g4 copy, results/kerrfree_2026-11-04)
-DEVICE = os.environ.get("LEAK_DEVICE", "results/floquet_wide_2026-10-28/device.json")
+# LEAK_DEVICE overrides it (e.g. the Kerr-free g4 copy, results/models/kerrfree_2026-11-04)
+DEVICE = os.environ.get("LEAK_DEVICE", "results/floquet/floquet_wide_2026-10-28/device.json")
 COMP = ((0, 0), (1, 0), (0, 1), (1, 1))          # (A, B) of |000>, |100>, |010>, |110>
 LEVELS = 9                                       # coupler levels (default)
 

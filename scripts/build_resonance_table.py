@@ -8,7 +8,7 @@ run's crossing / capture diagnostics. Records are copied, not recomputed; each a
 gets ``eligible`` / ``reason`` from ``floquet_drag.eligible`` for a quick look.
 
 Usage:  build_resonance_table.py [PEAKS_DIR] [OUT_JSON]
-        (default results/floquet_peaks_2026-10-29 -> PEAKS_DIR/resonances.json)
+        (default results/floquet/floquet_peaks_2026-10-29 -> PEAKS_DIR/resonances.json)
 """
 import glob
 import json
@@ -23,7 +23,7 @@ KEEP = ("partner", "share", "k", "beat_MHz", "kind", "eta_star", "min_abs_MHz",
 
 
 def main():
-    src = sys.argv[1] if len(sys.argv) > 1 else "results/floquet_peaks_2026-10-29"
+    src = sys.argv[1] if len(sys.argv) > 1 else "results/floquet/floquet_peaks_2026-10-29"
     out = sys.argv[2] if len(sys.argv) > 2 else os.path.join(src, "resonances.json")
     runs = [json.loads(line) for p in sorted(glob.glob(os.path.join(src, "s*.jsonl")))
             for line in open(p)]

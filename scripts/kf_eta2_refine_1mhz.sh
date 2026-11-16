@@ -14,7 +14,7 @@ cd "$(dirname "$0")/.."
 ts() { date '+%F %T'; }
 LO=${LO:?set LO (GHz)} HI=${HI:?set HI (GHz)}
 N=$(.venv/bin/python -c "print(int(round(($HI - ($LO)) * 1000)) + 1)")
-R=results/drag_curve_kerrfree_eta2_16lvl_2026-11-06
+R=results/calibrated/drag_curve_kerrfree_eta2_16lvl_2026-11-06
 OUT=${OUT:-$R/fine1mhz_${LO}_${HI}}
 DEV=devices/6Gate4.7SNAIL_kerrfree.json
 hosts=()

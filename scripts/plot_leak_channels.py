@@ -1,10 +1,10 @@
 """Leakage by input channel (leak_sweep "leak_in": population leaving the dressed
 computational block, per input |AB> = |00>, |10>, |01>, |11>; the total "leak" is their mean),
-Kerr-free (results/kerrfree_eta_2026-11-05) and g4 = 0 (24-level sweeps), |eta| = 1..2.6.
+Kerr-free (results/leak_sweeps/kerrfree_eta_2026-11-05) and g4 = 0 (24-level sweeps), |eta| = 1..2.6.
 
 Writes DIR/figs/channels_<model>.png (full range) and channels_<model>_bands.png (zoom).
 
-Usage:  plot_leak_channels.py [DIR]   (default results/kerrfree_eta_2026-11-05)
+Usage:  plot_leak_channels.py [DIR]   (default results/leak_sweeps/kerrfree_eta_2026-11-05)
 """
 import os
 import sys
@@ -96,7 +96,7 @@ def summary(d, model):
 
 
 def main():
-    out = sys.argv[1] if len(sys.argv) > 1 else "results/kerrfree_eta_2026-11-05"
+    out = sys.argv[1] if len(sys.argv) > 1 else "results/leak_sweeps/kerrfree_eta_2026-11-05"
     figs = os.path.join(out, "figs")
     os.makedirs(figs, exist_ok=True)
     data = {"KF": C.load([os.path.join(out, "s*of4.jsonl")]), "g4=0": C.load(C.G40)}

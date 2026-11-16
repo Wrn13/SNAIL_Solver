@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Coupler-truncation check for the g4 scan (2026-11-11, user request): re-run every point of
-# results/kf_g4_scan_eta2_2026-11-10 whose 16-level row has top_max > THRESH (population in
+# results/g4_scan/kf_g4_scan_eta2_2026-11-10 whose 16-level row has top_max > THRESH (population in
 # the top coupler level) with MORE coupler levels, on the GPUs (scripts/leak_sweep_gpu.py):
 #   24 levels for every flagged point; also 32 levels for the flagged points with g4 < 1 MHz
 #   (strongly negative K, where the coupler heats almost everywhere).
@@ -12,7 +12,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 ts() { date '+%F %T'; }
-OUT=${OUT:-results/kf_g4_scan_eta2_2026-11-10}
+OUT=${OUT:-results/g4_scan/kf_g4_scan_eta2_2026-11-10}
 C=$OUT/levels_check
 THRESH=${THRESH:-1e-3}
 CR=${CR:-0.3}

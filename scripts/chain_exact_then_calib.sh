@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Unattended chain (2026-11-04):
 #   1. wait for the exact-SNAIL leakage sweeps (grid sessions ex015, ex020), collect them,
-#      write the band comparison to results/exact_snail_2026-11-04/comparison.txt;
+#      write the band comparison to results/models/exact_snail_2026-11-04/comparison.txt;
 #   2. launch the full drag_curve_1MHz_2026-10-23 calibration (delta = -250..+250 MHz,
 #      1 MHz, eta = 1.3, pass A + pass C, then Phase B + figures) with the Kerr-free
 #      coupler -- the most accurate model the calibration pipeline can run (the exact
@@ -14,7 +14,7 @@ cd "$(dirname "$0")/.."
 ts() { date '+%F %T'; }
 PY=.venv/bin/python
 H_EX="lcs-akj-05.syr.edu lcs-akj-06 lcs-akj-07.syr.edu lcs-akj-08.syr.edu"
-EXO=results/exact_snail_2026-11-04
+EXO=results/models/exact_snail_2026-11-04
 OUT=${OUT:-results/drag_curve_1MHz_kerrfree_2026-11-04}
 DEVICE=devices/6Gate4.7SNAIL_kerrfree.json
 LEVELS=${LEVELS:-12}
@@ -41,18 +41,18 @@ mkdir -p "$OUT"
 cat > "$OUT/README.md" <<EOF
 # 1 MHz wide calibration at the Kerr-free point (launched $(ts))
 
-Same run as results/drag_curve_1MHz_2026-10-23 (scripts/run_1mhz_wide.sh unchanged:
+Same run as results/calibrated/drag_curve_1MHz_2026-10-23 (scripts/run_1mhz_wide.sh unchanged:
 w_p = w_a/2 + delta, delta = -250..+250 MHz in 1 MHz steps, branch above, |eta| = 1.3,
 ridge chirp, pass A bare + chirp, pass C chirp + DRAG replaying pass A's chevrons, then
 scripts/finalize_5mhz_fine.sh) except for the coupler:
 
 - DEVICE = $DEVICE: g4 = 3.54 MHz, the Kerr-free point of the dressed coupler
-  (results/kerrfree_2026-11-04). The reference run had g4 = 0, i.e. ~ -51 MHz of Kerr.
+  (results/models/kerrfree_2026-11-04). The reference run had g4 = 0, i.e. ~ -51 MHz of Kerr.
 - LEVELS = $LEVELS coupler levels (reference: 9, which was truncation-flagged in places).
 
 Model choice: the exact SNAIL potential (snail_solver.exact_coupler) cannot run in the
 calibration pipeline (no term expansion / jax engine), and its uncalibrated leakage agrees
-with Kerr-free Taylor to ~10% (results/exact_snail_2026-11-04/comparison.txt), so the
+with Kerr-free Taylor to ~10% (results/models/exact_snail_2026-11-04/comparison.txt), so the
 Kerr-free Taylor coupler is the best model here. Known Kerr-free-specific dead band:
 3 w_p ~ w_s + Stark, w_p ~ 1.556-1.590 GHz (delta ~ -194..-160 MHz), where the
 harmonic coupler fills (n_c up to ~6) and $LEVELS levels may truncate.

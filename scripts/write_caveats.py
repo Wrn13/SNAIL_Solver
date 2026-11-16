@@ -12,7 +12,7 @@ from statistics import geometric_mean, median
 
 import numpy as np
 
-R = sys.argv[1] if len(sys.argv) > 1 else "results/drag_curve_5MHz_2026-09-22"
+R = sys.argv[1] if len(sys.argv) > 1 else "results/calibrated/drag_curve_5MHz_2026-09-22"
 nod = json.load(open(f"{R}/curves_nodrag_flagged.json"))
 
 #: Coupler occupation above which `--coupler-levels 9` misrepresents the state (the

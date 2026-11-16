@@ -168,32 +168,17 @@ class TransmonQuarticCoupler:
             raise ValueError("renormalize must be 'transmon', 'all' or 'none'")
         self.renormalize = renormalize
 
-        # ---- the junction fluxes ---------------------------------------------------
-        lam = self.participation
-        self.fluxes: Dict[str, Flux] = {
-            "S": Flux("Phi_S", {k: float(lam[k]) for k in range(self.n_modes) if lam[k] != 0.0},
-                      pump=1.0)}
-        cross = {(int(i), int(j)): float(v)
-                 for (i, j), v in (cross_participations or {}).items()}
+        self._cross = {(int(i), int(j)): float(v)
+                       for (i, j), v in (cross_participations or {}).items()}
         self.transmons = [i for i in range(self.n_modes) if i != c and self.anharm[i] != 0.0]
-        for i in self.transmons:
-            modes = {i: 1.0, c: -float(lam[i])}
-            for (a, b), v in cross.items():
-                if a == i:
-                    if b in (i, c):
-                        raise ValueError("cross_participations name OTHER non-coupler modes")
-                    modes[b] = v
-            self.fluxes[str(i)] = Flux(f"Phi_{i}", modes, pump=-float(lam[i]))
 
-        # ---- the Hamiltonian, literally ----------------------------------------------
-        terms = [Term("g3 Phi_S^3", self.g3, "S", 3, "snail"),
-                 Term("g4 Phi_S^4", self.g4, "S", 4, "snail")]
+        # ---- THE MODEL (the three definitions below are the whole physics) -------------
+        self.fluxes: Dict[str, Flux] = {"S": self.snail_flux()}
         for i in self.transmons:
-            terms.append(Term(f"alpha_{i}/12 Phi_{i}^4", self.anharm[i] / 12.0, str(i), 4,
-                              "transmon"))
-        self.terms: List[Term] = [t for t in terms if t.coefficient != 0.0]
+            self.fluxes[str(i)] = self.transmon_flux(i)
+        self.terms: List[Term] = self.hamiltonian_terms()
 
-        # ---- operators -----------------------------------------------------------------
+        # ---- solver bookkeeping: operators --------------------------------------------
         # kept space (dims) and the padded space the powers are formed in (dims + pad)
         self.pad = int(pad)
         self._pdims = [d + self.pad for d in self.dims]
@@ -212,6 +197,53 @@ class TransmonQuarticCoupler:
         self._pump_tones: List[Any] = []
         self._cache: Dict[int, Dict] = {}
         self._set_frame()
+
+    # =========================================================================================
+    # THE MODEL
+    # =========================================================================================
+    def snail_flux(self) -> Flux:
+        """X_S, the SNAIL junction flux in the dressed modes (Zhou Eq. 56):
+
+            X_S = s + lambda_A a_A + lambda_B a_B + eta + h.c.
+
+        weight 1 on the coupler s, lambda_i on each mode that hybridizes into it, and the pump
+        displacement eta (which lives on the dressed coupler) with weight +1."""
+        c, lam = self.coupler_index, self.participation
+        modes = {c: 1.0}                                         # + s
+        for k in range(self.n_modes):
+            if k != c and lam[k] != 0.0:
+                modes[k] = float(lam[k])                         # + lambda_k a_k
+        return Flux("Phi_S", modes, pump=+1.0)                   # + eta
+
+    def transmon_flux(self, i: int) -> Flux:
+        """X_i, transmon i's junction flux in the same dressed modes (orthogonal rotation):
+
+            X_i = a_i - lambda_i s - lambda_i eta (+ sum_j c_ij a_j) + h.c.
+
+        weight 1 on its own mode, -lambda_i on the coupler and therefore on the pump, and the
+        optional second-order admixture c_ij of another mode j."""
+        c, lam = self.coupler_index, self.participation
+        modes = {i: 1.0,                                         # + a_i
+                 c: -float(lam[i])}                              # - lambda_i s
+        for (a, b), v in self._cross.items():
+            if a == i:
+                if b in (i, c):
+                    raise ValueError("cross_participations name OTHER non-coupler modes")
+                modes[b] = v                                     # + c_ij a_j
+        return Flux(f"Phi_{i}", modes, pump=-float(lam[i]))      # - lambda_i eta
+
+    def hamiltonian_terms(self) -> List[Term]:
+        """H = g3 X_S^3 + g4 X_S^4 + sum_i (alpha_i / 12) X_i^4."""
+        terms = [Term("g3 Phi_S^3", self.g3, "S", 3, "snail"),
+                 Term("g4 Phi_S^4", self.g4, "S", 4, "snail")]
+        for i in self.transmons:
+            terms.append(Term(f"alpha_{i}/12 Phi_{i}^4", self.anharm[i] / 12.0, str(i), 4,
+                              "transmon"))
+        return [t for t in terms if t.coefficient != 0.0]
+
+    # =========================================================================================
+    # SOLVER BOOKKEEPING (turns the fluxes and terms above into operators; no physics added)
+    # =========================================================================================
 
     # -- small helpers -----------------------------------------------------------------
     def _embed(self, op: np.ndarray, mode: int) -> np.ndarray:

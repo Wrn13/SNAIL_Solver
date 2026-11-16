@@ -10,7 +10,7 @@
 #   4. scripts/finalize_5mhz_ridge_tracked.sh -> figs_ridge_tracked/
 set -uo pipefail
 cd "$(dirname "$0")/.."
-OUT=${OUT:-results/drag_curve_5MHz_2026-09-22}
+OUT=${OUT:-results/calibrated/drag_curve_5MHz_2026-09-22}
 
 echo "[$(date +%H:%M:%S)] waiting for the tracked re-solve"
 until grep -q "all passes finished" "$OUT/ridge_tracked.driver.log" 2>/dev/null; do

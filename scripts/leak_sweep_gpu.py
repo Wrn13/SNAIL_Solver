@@ -6,7 +6,7 @@ nominal_t_g, build_coupler, dressed computational columns D from the lab static
 Hamiltonian, the same output time grid for top_max / n_c_max), then evolves the (dim, 4)
 block D on the GPU, batched over w_p. Same row keys as leak_sweep.py, plus
 "engine": "jax". Requires jax_engine with the SinePowerRamp shape fix (2026-11-11);
-validated against stored QuTiP rows (see results/kf_g4_scan_eta2_2026-11-10/README.md).
+validated against stored QuTiP rows (see results/g4_scan/kf_g4_scan_eta2_2026-11-10/README.md).
 
 Jobs are (device, w_p) pairs; one process per GPU, strided shard of the job list:
 
@@ -18,6 +18,9 @@ Jobs are (device, w_p) pairs; one process per GPU, strided shard of the job list
 A device with "transmon_quartic": true (or {"cross_participations": {"0,1": c}}) is wrapped
 in snail_solver.transmon_quartic_coupler.TransmonQuarticCoupler (full hybridized transmon
 quartic), and its dressed states come from that class's static_hamiltonian().
+
+A group may carry "chirps": {"<w_p %.3f>": [Legendre coeffs, GHz]} -- a per-point pump chirp
+(as the calibration's chirp_coeffs_GHz); a batch must be all-chirped or all-unchirped.
 
 JOBS.json: {"eta": 2.0, "levels": 16, "groups": [{"device": ".../device.json",
 "out": "DIR", "wp": [..]}, ...]}. Rows append to DIR/s<i>of<n>gpu.jsonl (plot_kf_g4_scan.py
@@ -49,7 +52,7 @@ def done_points(out):
     return s
 
 
-def prepare(device_path, wp, eta, levels):
+def prepare(device_path, wp, eta, levels, chirp=None):
     """Everything leak_sweep.point computes before its sesolve loop."""
     import leak_sweep as L
     L.DEVICE = device_path
@@ -60,9 +63,10 @@ def prepare(device_path, wp, eta, levels):
     dev, branch = L.device()
     if dev.get("exact_snail"):
         raise NotImplementedError("exact_snail devices are not supported by jax_engine")
-    cfg = config_at_wp(dev, wp, branch=branch, levels=levels)
+    chirp = [float(c) for c in (chirp or [])]
+    cfg = config_at_wp(dev, wp, branch=branch, levels=levels, chirp_coeffs_GHz=chirp)
     t_g = float(nominal_t_g(cfg, eta))
-    cpl, w_p, pk = build_coupler(cfg, t_g, 1.0, 0.0, None, None, chirp_coeffs_GHz=[])
+    cpl, w_p, pk = build_coupler(cfg, t_g, 1.0, 0.0, None, None, chirp_coeffs_GHz=chirp)
     tq = dev.get("transmon_quartic")
     if tq:                          # full hybridized transmon quartic (transmon_quartic_coupler.py)
         from snail_solver.transmon_quartic_coupler import TransmonQuarticCoupler
@@ -148,7 +152,15 @@ def run_batch(preps, eta, levels, cr):
     dims = list(c0.dims)
     occ_c = np.array([np.unravel_index(i, dims)[2] for i in range(int(np.prod(dims)))])
     top = (occ_c == dims[2] - 1).astype(float)
-    key = (t_g, n_seg, steps_per_seg, order, sq, len(preps))
+    # The compiled runner bakes in THIS engine's operators (eng.M/val/H_anh are trace-time
+    # constants), so the cache key must identify them, not just the shapes. Before
+    # 2026-11-12 it held only shapes, and a later batch with a different g4 (same shapes)
+    # silently reused an earlier g4's Hamiltonian.
+    import hashlib
+    fp = hashlib.sha1(b"".join(np.ascontiguousarray(a).tobytes() for a in
+                               (eng.M, eng.term, eng.row, eng.col, eng.val, eng.H_anh,
+                                eng.n_pos, eng.n_neg))).hexdigest()
+    key = (fp, t_g, n_seg, steps_per_seg, order, sq, len(preps))
     if run_batch.cache.get("key") != key:
         run_batch.cache = {"key": key, "f": make_runner(eng, t_g, n_seg, steps_per_seg, order,
                                                          sq, occ_c, top)}
@@ -197,14 +209,17 @@ def main():
     jobs = []
     for g in spec["groups"]:
         done = done_points(g["out"])
-        jobs += [(g["device"], g["out"], float(w)) for w in g["wp"]
+        jobs += [(g["device"], g["out"], float(w), (g.get("chirps") or {}).get(f"{float(w):.3f}"))
+                 for w in g["wp"]
                  if round(float(w), 6) not in done]
     jobs = [j for k, j in enumerate(jobs) if k % n in idx]
     print(f"shards {idx}/{n} on {jax.devices()}: {len(jobs)} points to run", flush=True)
     t_start, ndone = time.time(), 0
     by = {}
-    for dev, out, w in jobs:
+    chirp_of = {}
+    for dev, out, w, ch in jobs:
         by.setdefault((dev, out), []).append(w)
+        chirp_of[(dev, out, round(w, 6))] = ch
     for (dev, out), wps in by.items():
         os.makedirs(out, exist_ok=True)
         path = os.path.join(out, f"s{i}of{n}gpu.jsonl")
@@ -213,7 +228,8 @@ def main():
         for b0 in range(0, len(wps), bs):
             chunk = wps[b0:b0 + bs]
             chunk = chunk + [chunk[-1]] * (bs - len(chunk))
-            preps = [prepare(dev, w, eta, levels) for w in chunk]
+            preps = [prepare(dev, w, eta, levels, chirp_of.get((dev, out, round(w, 6))))
+                     for w in chunk]
             rows = run_batch(preps, eta, levels, a.cr)
             seen = set()
             with open(path, "a") as fh:

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Refresh results/drag_curve_kerrfree_eta2_16lvl_2026-11-06/figs/live_infidelity.png every
+# Refresh results/calibrated/drag_curve_kerrfree_eta2_16lvl_2026-11-06/figs/live_infidelity.png every
 # INTERVAL s (default 1200) while chain_kf_eta2_calib.sh or kf_eta2_lo_passC.sh runs: pulls the finished
 # column JSONs (only) from every box into R/figs/.live/<box>/ (never into the run's own
 # dirs, so grid.sh collect is untouched), then replots. One last plot after the chain exits.
@@ -7,7 +7,7 @@
 #   nohup setsid scripts/plot_kf_eta2_live.sh > results/logs/plot_kf_eta2_live.log 2>&1 &
 set -uo pipefail
 cd "$(dirname "$0")/.."
-R=results/drag_curve_kerrfree_eta2_16lvl_2026-11-06
+R=results/calibrated/drag_curve_kerrfree_eta2_16lvl_2026-11-06
 L=$R/figs/.live
 INTERVAL=${INTERVAL:-1200}
 pull() {

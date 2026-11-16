@@ -3,7 +3,7 @@
 
 Writes DIR/comparison.txt and DIR/figs/{overlay,ratio,best}.png.
 
-Usage:  compare_kerrfree_eta.py [DIR]   (default results/kerrfree_eta_2026-11-05)
+Usage:  compare_kerrfree_eta.py [DIR]   (default results/leak_sweeps/kerrfree_eta_2026-11-05)
 """
 import glob
 import json
@@ -16,8 +16,8 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
 ETAS = (1.0, 1.3, 1.8, 2.2, 2.6)
-G40 = ["results/leak_sweep_24lvl_2026-10-29/**/*.jsonl",
-       "results/leak_sweep_eta1p3_24lvl_2026-11-02/s*of4.jsonl"]
+G40 = ["results/leak_sweeps/leak_sweep_24lvl_2026-10-29/**/*.jsonl",
+       "results/leak_sweeps/leak_sweep_eta1p3_24lvl_2026-11-02/s*of4.jsonl"]
 BANDS = [(0.40, 0.50), (1.19, 1.34), (1.50, 1.75), (1.555, 1.592), (1.80, 1.95)]
 FLOOR = 1e-9
 COL = {"g4=0": "#2a78d6", "KF": "#eb6834"}
@@ -50,7 +50,7 @@ def runmed(y, n=21):
 
 
 def main():
-    out = sys.argv[1] if len(sys.argv) > 1 else "results/kerrfree_eta_2026-11-05"
+    out = sys.argv[1] if len(sys.argv) > 1 else "results/leak_sweeps/kerrfree_eta_2026-11-05"
     data = {"g4=0": load(G40), "KF": load([os.path.join(out, "s*of4.jsonl")])}
     L = []
     L.append("Uncalibrated dressed leakage, 24 coupler levels. ratio = leak(KF) / leak(g4=0) "

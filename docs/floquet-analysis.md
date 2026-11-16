@@ -3,7 +3,7 @@
 What sets the gate infidelity across δ = −250 … +250 MHz, read off the Floquet
 quasienergies of the constantly pumped device.
 
-- **Scan:** `results/drag_curve_1MHz_2026-10-23` (branch `scan-1mhz-wide`).
+- **Scan:** `results/calibrated/drag_curve_1MHz_2026-10-23` (branch `scan-1mhz-wide`).
 - **Code:** `src/snail_solver/floquet.py`.
 - **Drivers:** `scripts/floquet_branch_map.py`, `scripts/analyze_floquet_map.py`,
   `scripts/plot_floquet_tracking.py`, `scripts/replay_leak_trajectories.py` and
@@ -383,15 +383,15 @@ dense spectrum, not a systematic shift.
 
 ```bash
 # Floquet branch map: 251 detunings x 201 drives, ~20 min on 70 cores
-scripts/floquet_branch_map.py results/drag_curve_1MHz_2026-10-23/floquet --levels 9
-scripts/floquet_branch_map.py results/drag_curve_1MHz_2026-10-23/floquet --levels 12 --deltas=-250:250:51
+scripts/floquet_branch_map.py results/calibrated/drag_curve_1MHz_2026-10-23/floquet --levels 9
+scripts/floquet_branch_map.py results/calibrated/drag_curve_1MHz_2026-10-23/floquet --levels 12 --deltas=-250:250:51
 # hybridisation, |eta|*, Stueckelberg period (reads the scan's calibrated pulses)
-scripts/analyze_floquet_map.py results/drag_curve_1MHz_2026-10-23/floquet results/drag_curve_1MHz_2026-10-23 9 12
+scripts/analyze_floquet_map.py results/calibrated/drag_curve_1MHz_2026-10-23/floquet results/calibrated/drag_curve_1MHz_2026-10-23 9 12
 # exact replays of the calibrated pulses
-scripts/replay_leak_trajectories.py results/drag_curve_1MHz_2026-10-23/analysis/replay_features.json 36,41,48,52,200,-240,-130
+scripts/replay_leak_trajectories.py results/calibrated/drag_curve_1MHz_2026-10-23/analysis/replay_features.json 36,41,48,52,200,-240,-130
 # figures
-scripts/plot_floquet_tracking.py results/drag_curve_1MHz_2026-10-23/floquet results/drag_curve_1MHz_2026-10-23 docs/floquet-analysis
-scripts/plot_wide_curve.py results/drag_curve_1MHz_2026-10-23 docs/floquet-analysis/infidelity_vs_detuning
+scripts/plot_floquet_tracking.py results/calibrated/drag_curve_1MHz_2026-10-23/floquet results/calibrated/drag_curve_1MHz_2026-10-23 docs/floquet-analysis
+scripts/plot_wide_curve.py results/calibrated/drag_curve_1MHz_2026-10-23 docs/floquet-analysis/infidelity_vs_detuning
 ```
 
 Run each with `.venv/bin/python` and `OMP_NUM_THREADS=1`.

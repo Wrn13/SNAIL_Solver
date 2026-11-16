@@ -7,7 +7,7 @@ area set for a full iSWAP at leading order, no amplitude/frequency calibration.
 
 Writes DIR/figs/transfer.png, transfer_bands.png, leak_vs_transfer.png.
 
-Usage:  plot_transfer_kerrfree.py [DIR]   (default results/kerrfree_eta_2026-11-05)
+Usage:  plot_transfer_kerrfree.py [DIR]   (default results/leak_sweeps/kerrfree_eta_2026-11-05)
 """
 import os
 import sys
@@ -30,7 +30,7 @@ def spines(ax):
 
 
 def main():
-    out = sys.argv[1] if len(sys.argv) > 1 else "results/kerrfree_eta_2026-11-05"
+    out = sys.argv[1] if len(sys.argv) > 1 else "results/leak_sweeps/kerrfree_eta_2026-11-05"
     figs = os.path.join(out, "figs")
     os.makedirs(figs, exist_ok=True)
     data = {"g4=0": C.load(C.G40), "KF": C.load([os.path.join(out, "s*of4.jsonl")])}

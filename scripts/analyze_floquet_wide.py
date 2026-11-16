@@ -30,7 +30,7 @@ peak |eta| and checks the predicted leak against the 1 MHz-wide scan's pass A le
 the shared 1.5 .. 2.0 GHz.
 
 Usage:  analyze_floquet_wide.py FDIR [--levels 9] [--t-g 120]
-                                [--scan results/drag_curve_1MHz_2026-10-23]
+                                [--scan results/calibrated/drag_curve_1MHz_2026-10-23]
 """
 import argparse
 import glob
@@ -269,7 +269,7 @@ def main():
     ap.add_argument("fdir")
     ap.add_argument("--levels", type=int, default=9)
     ap.add_argument("--t-g", type=float, default=120.0, help="pulse length for the map (ns)")
-    ap.add_argument("--scan", default="results/drag_curve_1MHz_2026-10-23")
+    ap.add_argument("--scan", default="results/calibrated/drag_curve_1MHz_2026-10-23")
     a = ap.parse_args()
     paths = glob.glob(os.path.join(a.fdir, f"levels{a.levels}", "d*.npz"))
     from concurrent.futures import ProcessPoolExecutor

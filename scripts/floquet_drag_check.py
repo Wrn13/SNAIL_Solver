@@ -57,8 +57,8 @@ def run(job):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
-    ap.add_argument("table", nargs="?", default="results/floquet_peaks_2026-10-29/resonances.json")
-    ap.add_argument("sweep", nargs="?", default="results/leak_sweep_24lvl_2026-10-29")
+    ap.add_argument("table", nargs="?", default="results/floquet/floquet_peaks_2026-10-29/resonances.json")
+    ap.add_argument("sweep", nargs="?", default="results/leak_sweeps/leak_sweep_24lvl_2026-10-29")
     ap.add_argument("--workers", type=int, default=os.cpu_count())
     a = ap.parse_args()
     table = FD.load_table(a.table)

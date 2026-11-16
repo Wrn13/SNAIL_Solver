@@ -2,17 +2,17 @@
 # One shard of replay_levels.py (calibrated 9-level gates re-scored at LEVELS coupler
 # levels), for grid.sh:
 #
-#   HOSTS="..." NAME=rep24 scripts/grid.sh launch OUT=results/replay24_1mhz_2026-11-03 \
+#   HOSTS="..." NAME=rep24 scripts/grid.sh launch OUT=results/calibrated/replay24_1mhz_2026-11-03 \
 #       scripts/run_replay_levels.sh
 #
-# Defaults: the 1 MHz wide scan (results/drag_curve_1MHz_2026-10-23, pass A), 1.5-2.0
+# Defaults: the 1 MHz wide scan (results/calibrated/drag_curve_1MHz_2026-10-23, pass A), 1.5-2.0
 # GHz every 5 MHz, 24 levels. Writes the provenance record first.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONUNBUFFERED=1
 PY=${PY:-.venv/bin/python}
 OUT=${OUT:?set OUT}
-SCAN=${SCAN:-results/drag_curve_1MHz_2026-10-23}
+SCAN=${SCAN:-results/calibrated/drag_curve_1MHz_2026-10-23}
 LEVELS=${LEVELS:-24} LO=${LO:-1.5} HI=${HI:-2.0} STRIDE=${STRIDE:-5}
 SHARD=${SHARD:-0} NSHARDS=${NSHARDS:-1}
 WORKERS=${WORKERS:-$(( $(nproc --all) - 2 ))}

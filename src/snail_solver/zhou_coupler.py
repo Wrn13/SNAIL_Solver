@@ -321,17 +321,48 @@ class ZhouCoupler:
                 local = np.diag([float(k * (k - 1)) for k in range(d)]).astype(complex)
                 self._anharm_op = self._anharm_op + 0.5 * self.anharm[i] * self._embed(local, i)
 
-        # time-independent (mode) letters of X(t); _flux_letters() adds the pumps
+        # time-independent (mode) letters of X_S(t), from the flux definition (snail_flux);
+        # _flux_letters() adds the pumps
         self._mode_letters: List[FluxLetter] = []
-        for i in range(self.n_modes):
-            lam = self.participation[i]
-            if lam == 0.0:
-                continue
+        for i, lam in self.snail_flux()["modes"].items():
             # a_i ~ e^{-i w_i t} (signed_freq +w_i); a_i^dag ~ e^{+i w_i t} (-w_i)
             self._mode_letters.append((self.a_ops[i], +self.omega[i], lam, None))
             self._mode_letters.append((self.ad_ops[i], -self.omega[i], lam, None))
 
         self._pump_tones: List[PumpTone] = []
+
+    # =========================================================================
+    # THE MODEL (everything below this section only turns these into operators)
+    # =========================================================================
+    def snail_flux(self) -> Dict[str, Any]:
+        """X_S, the dressed SNAIL flux (Zhou Eqs. 54/56), as weights:
+
+            X_S = s + lambda_A a_A + lambda_B a_B (+ lambda_k a_k ...) + sum_p eta_p + h.c.
+
+        ``{"modes": {k: weight}, "pump": weight}``: weight 1 on the coupler s,
+        lambda_k = g_ks / Delta_ks on every mode that participates in it (in mode order),
+        and the pump displacement eta_p (Eq. 50) with weight 1. Each a_k carries
+        e^{-i w_k t} and each eta_p e^{-i w_p t} in the interaction picture."""
+        modes = {}
+        for k in range(self.n_modes):
+            lam = self.participation[k]
+            if lam != 0.0:
+                modes[k] = lam                     # +1 s (coupler), + lambda_k a_k (others)
+        return {"modes": modes, "pump": 1.0}       # + eta_p
+
+    def hamiltonian_terms(self) -> List[Tuple[str, float, int]]:
+        """The nonlinear Hamiltonian, term by term: ``(label, g_n, n)`` for
+
+            H(t) = sum_n g_n X_S(t)^n        (+ sum_i (alpha_i/2) n_i (n_i - 1))
+
+        The transmon anharmonicity is the static, number-diagonal part kept separately
+        (``_anharm_op``, built in __init__); it is unchanged by the interaction picture.
+        See transmon_quartic_coupler.py for the full (alpha_i/12) X_i^4 alternative."""
+        return [(f"g{n} X_S^{n}", g, n) for n, g in self.g_n.items()]
+
+    # =========================================================================
+    # SOLVER BOOKKEEPING
+    # =========================================================================
 
     # -- mode-space construction -------------------------------------------
     @staticmethod
@@ -481,10 +512,11 @@ class ZhouCoupler:
         tones. A tone contributes eta_p e^{-i w_p t} (key (i, False)) and its
         conjugate eta_p* e^{+i w_p t} (key (i, True))."""
         letters = list(self._mode_letters)
+        pump_weight = self.snail_flux()["pump"]
         for tone_index, tone in enumerate(self._pump_tones):
             omega_p = tone.w_p_GHz * TWO_PI
-            letters.append((self.identity, +omega_p, 1.0, (tone_index, False)))
-            letters.append((self.identity, -omega_p, 1.0, (tone_index, True)))
+            letters.append((self.identity, +omega_p, pump_weight, (tone_index, False)))
+            letters.append((self.identity, -omega_p, pump_weight, (tone_index, True)))
         return letters
 
     # -- the dressed flux and the exact Hamiltonian (reference builders) ----
@@ -512,12 +544,13 @@ class ZhouCoupler:
         A reference oracle only; not used in the production solve path.
         """
         X = self.dressed_flux(t)
-        highest_order = max(self.g_n)
+        terms = self.hamiltonian_terms()
+        highest_order = max(order for _label, _g, order in terms)
         powers: Dict[int, np.ndarray] = {1: X}
         for n in range(2, highest_order + 1):       # X^2, X^3, ... accumulated once
             powers[n] = powers[n - 1] @ X
         H = np.zeros((self.dim, self.dim), dtype=complex)
-        for n, g in self.g_n.items():
+        for _label, g, n in terms:
             H = H + g * powers[n]
         H = H + self._anharm_op          # static transmon anharmonicity (diagonal)
         return H
@@ -552,7 +585,7 @@ class ZhouCoupler:
         # group by (rounded Omega, pump signature); accumulate the operator and
         # remember the exact Omega for phase-accurate evaluation.
         groups: Dict[Tuple[float, Tuple[Tuple[int, bool], ...]], List] = {}
-        for order, g in self.g_n.items():
+        for _label, g, order in self.hamiltonian_terms():
             for combo in itertools.product(letters, repeat=order):
                 net_freq = sum(letter[1] for letter in combo)
                 if abs(net_freq) > cutoff_rad:
@@ -591,11 +624,9 @@ class ZhouCoupler:
         later: ``Omega = m . [w_0 ... w_{n-1}, w_p0 ...]``.
         """
         n_freq = self.n_modes + len(self._pump_tones)
+        flux = self.snail_flux()
         letters = []
-        for i in range(self.n_modes):
-            lam = self.participation[i]
-            if lam == 0.0:
-                continue
+        for i, lam in flux["modes"].items():
             row = np.zeros(n_freq, dtype=np.int64)
             row[i] = 1
             # a_i ~ e^{-i w_i t} (row +e_i); a_i^dag ~ e^{+i w_i t} (row -e_i)
@@ -604,8 +635,8 @@ class ZhouCoupler:
         for tone_index in range(len(self._pump_tones)):
             row = np.zeros(n_freq, dtype=np.int64)
             row[self.n_modes + tone_index] = 1
-            letters.append((self.identity, row, 1.0, (tone_index, False)))
-            letters.append((self.identity, -row, 1.0, (tone_index, True)))
+            letters.append((self.identity, row, flux["pump"], (tone_index, False)))
+            letters.append((self.identity, -row, flux["pump"], (tone_index, True)))
         return letters
 
     def frequency_vector(self) -> np.ndarray:
@@ -653,7 +684,7 @@ class ZhouCoupler:
         sletters = [(sp.csr_matrix(op), row, amp, key) for op, row, amp, key in letters]
 
         groups: Dict[Tuple[Tuple[int, ...], Tuple[Tuple[int, bool], ...]], List] = {}
-        for order, g in self.g_n.items():
+        for _label, g, order in self.hamiltonian_terms():
             for combo in itertools.product(sletters, repeat=order):
                 carrier = sum(letter[1] for letter in combo)
                 amplitude, operator, signature = self._letter_product(combo)

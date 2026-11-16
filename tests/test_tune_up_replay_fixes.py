@@ -16,7 +16,7 @@ T_G = 106.838
 CHANNELS = [DragChannel(beat_GHz=-0.010, n_pump=2, n_photon=2),
             DragChannel(beat_GHz=0.130, n_pump=2, n_photon=2),
             DragChannel(beat_GHz=0.120, n_pump=1, n_photon=1)]
-REPLAYED = os.path.join(os.path.dirname(__file__), os.pardir, "results",
+REPLAYED = os.path.join(os.path.dirname(__file__), os.pardir, "results", "calibrated",
                         "drag_curve_5MHz_2026-09-22", "passA_nodrag", "columns",
                         "col_dm0p005_eta1p3_rabi.npz")
 

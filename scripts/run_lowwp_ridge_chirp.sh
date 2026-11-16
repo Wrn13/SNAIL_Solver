@@ -3,7 +3,7 @@
 #
 #   scripts/run_lowwp_ridge_chirp.sh            (one box; ~1 h for 46 columns)
 #
-# results/calib_lowwp_2026-11-02 pass A left 46/101 columns chirp-free
+# results/calibrated/calib_lowwp_2026-11-02 pass A left 46/101 columns chirp-free
 # (no_measurable_shift): their ridge swings 0.01-0.45 MHz at eta*, under the default
 # --chirp-free-max-frac 0.10 of a half-linewidth, so the chirp was dropped. Here the
 # same pass A (flags as scripts/run_1mhz_wide.sh) REPLAYS each column's stored step-1
@@ -16,7 +16,7 @@ export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 export MPLBACKEND=Agg PYTHONUNBUFFERED=1
 
 PY=${PY:-.venv/bin/python}
-OUT=${OUT:-results/calib_lowwp_2026-11-02}
+OUT=${OUT:-results/calibrated/calib_lowwp_2026-11-02}
 OFFSETS=${OFFSETS:?set OFFSETS to the chirp-free deltas (comma list, GHz)}
 LEVELS=${LEVELS:-9} ETA=${ETA:-1.3} JOBS=${JOBS:-6}
 WORKERS=${WORKERS:-$(( $(nproc --all) / JOBS ))}

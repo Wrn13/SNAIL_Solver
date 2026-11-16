@@ -11,10 +11,10 @@ coupler-heating band is shaded.
 
 Top strip: one label per SPIKE of the calibrated curve (local maxima of the pass A coherent
 infidelity, >= 1.3x the lowest point within +-3 columns, outside the heating band), named by the
-Kerr-free uncalibrated Floquet process (results/floquet_peaks_kerrfree_2026-11-06/summary.csv,
+Kerr-free uncalibrated Floquet process (results/floquet/floquet_peaks_kerrfree_2026-11-06/summary.csv,
 |eta| = 1.8 or 2.2, processes holding >= 30 % of that peak's leak) within +-5 MHz, nearest first;
 "no Floquet ID" when none. Every 1.80-1.96 GHz spike lies within 1-4 MHz of an uncalibrated
-leakage peak (results/kerrfree_eta_2026-11-05); only part of those were run through the Floquet
+leakage peak (results/leak_sweeps/kerrfree_eta_2026-11-05); only part of those were run through the Floquet
 process ID, and leakage is only ~30 % of the calibrated infidelity there (the rest stays in the
 computational space). First order bold black, higher order italic grey. Also marked (purple,
 dotted): the A two-pump subharmonics the fixed DRAG set targets, at their bare positions; a
@@ -38,7 +38,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import plot_kerrfree_floquet_overlay as O  # noqa: E402  (process_order, ordinal, _ket)
 
-R = "results/drag_curve_kerrfree_eta2_16lvl_2026-11-06"
+R = "results/calibrated/drag_curve_kerrfree_eta2_16lvl_2026-11-06"
 PARTS = ("hi", "lo", "peaks_hi", "peaks_lo", "lo_passC")
 PASSES = ("passA_fine", "passC_fine")
 #: (label, colour, pass dir, value) per plotted series
@@ -49,10 +49,10 @@ SERIES = (("bare (no chirp)", "#e08a00", "passA_fine",
           ("ridge chirp + DRAG (pass C)", "#c0392b", "passC_fine",
            lambda d: d.get("infidelity_coherent")))
 LEAK_SERIES = (("leakage, ridge chirp + DRAG (pass C)", "#c0392b", "passC_fine"),)
-SWEEP = "results/kerrfree_eta_2026-11-05"           # uncalibrated Kerr-free leak sweep
+SWEEP = "results/leak_sweeps/kerrfree_eta_2026-11-05"           # uncalibrated Kerr-free leak sweep
 SWEEP_ETAS = {}                                   # uncalibrated overlay off
 GAP_GHZ = 0.015
-FLOQUET = "results/floquet_peaks_kerrfree_2026-11-06/summary.csv"
+FLOQUET = "results/floquet/floquet_peaks_kerrfree_2026-11-06/summary.csv"
 FL_ETAS, FL_SHARE, FL_MATCH, SPIKE_REL = (1.8, 2.2), 0.3, 0.005, 1.3
 NOID_C = "#b0b0b0"
 FIRST_C, VIRT_C, DRAG_C = "#111111", "#777777", "#8e44ad"

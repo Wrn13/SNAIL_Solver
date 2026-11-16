@@ -2,7 +2,7 @@
 
 Top panel, log axis: the leakage sweep's dressed leakage (leak_sweep.py, uncalibrated,
 t_g0(|eta|)) for the |eta| = 1.3 curve (SWEEP13), and the 1 MHz scan's gate error 1 - F
-(results/drag_curve_1MHz_2026-10-23/figs_fine/table.txt: calibrated at |eta|* = 1.3,
+(results/calibrated/drag_curve_1MHz_2026-10-23/figs_fine/table.txt: calibrated at |eta|* = 1.3,
 9 levels, w_p = w_a/2 + delta) for the bare and chirp pulses. The two are
 different quantities -- leakage of an untuned pulse vs the full error of a tuned one --
 so the overlay is for where features line up, not for comparing magnitudes. The scan
@@ -35,8 +35,8 @@ W_A = 3.5
 SCAN_STYLE = (("1-F bare", "bare", "#0b0b0b"), ("1-F chirp", "chirp", "#1baf7a"))
 SWEEP_STYLE = ((1.3, "#b0279a"),)
 # the |eta| = 1.3 sweep and the calibrated low-w_p run (ridge chirp on every column)
-SWEEP13 = "results/leak_sweep_eta1p3_24lvl_2026-11-02"
-CALIB_LOW = "results/calib_lowwp_2026-11-02/curves_ridge_all.json"
+SWEEP13 = "results/leak_sweeps/leak_sweep_eta1p3_24lvl_2026-11-02"
+CALIB_LOW = "results/calibrated/calib_lowwp_2026-11-02/curves_ridge_all.json"
 COUPLER_COLORS = {1: "#6250d6", 2: "#eda100"}
 # the full band: no coupler shading, and only the FULL_TOP leakiest resolved Floquet
 # labels, kept FULL_SEP GHz apart
@@ -206,11 +206,11 @@ def figure(data, scan, path, lo, hi, res, coupler, full=False, calib=None):
 
 
 def main():
-    sweep = sys.argv[1] if len(sys.argv) > 1 else "results/leak_sweep_24lvl_2026-10-29"
-    scan_dir = sys.argv[2] if len(sys.argv) > 2 else "results/drag_curve_1MHz_2026-10-23"
-    summ = sys.argv[3] if len(sys.argv) > 3 else "results/floquet_peaks_2026-10-29/summary.csv"
+    sweep = sys.argv[1] if len(sys.argv) > 1 else "results/leak_sweeps/leak_sweep_24lvl_2026-10-29"
+    scan_dir = sys.argv[2] if len(sys.argv) > 2 else "results/calibrated/drag_curve_1MHz_2026-10-23"
+    summ = sys.argv[3] if len(sys.argv) > 3 else "results/floquet/floquet_peaks_2026-10-29/summary.csv"
     cpl = (sys.argv[4] if len(sys.argv) > 4
-           else "results/floquet_wide_2026-10-28/coupler_resonances.json")
+           else "results/floquet/floquet_wide_2026-10-28/coupler_resonances.json")
     data = P.load(sweep)
     if os.path.isdir(SWEEP13):
         data.update(P.load(SWEEP13))

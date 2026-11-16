@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Phase B + figures for scripts/run_asnail.sh. Re-runnable; reads existing .h5 only.
 #
-#   OUT=results/asnail_10MHz_2026-10-26 scripts/finalize_asnail.sh
+#   OUT=results/other_device/asnail_10MHz_2026-10-26 scripts/finalize_asnail.sh
 #
 #   passA_fine -> curves_nodrag_fine.json        bare + chirp
 #   passC_fine -> curves_subharmleak_fine.json   chirp + DRAG (the RANKED set here; the

@@ -3,7 +3,7 @@
 #
 #   scripts/run_5mhz_fill.sh
 #
-# Two passes into results/drag_curve_5MHz_2026-09-22, eta = 1.3 only:
+# Two passes into results/calibrated/drag_curve_5MHz_2026-09-22, eta = 1.3 only:
 #
 #   pass A fill  (--max-drag-channels 0 --envelope-m 3) -> passA_nodrag/eta1p3_fill.h5
 #       only the ticks pass A never calibrated: delta = -70..-50 and -10..+10
@@ -34,7 +34,7 @@ export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 export MPLBACKEND=Agg PYTHONUNBUFFERED=1
 
 PY=${PY:-.venv/bin/python}
-OUT=${OUT:-results/drag_curve_5MHz_2026-09-22}
+OUT=${OUT:-results/calibrated/drag_curve_5MHz_2026-09-22}
 LEVELS=${LEVELS:-9}
 DEVICE=${DEVICE:-6Gate4.7SNAIL.json}
 AMP=${AMP:-41}

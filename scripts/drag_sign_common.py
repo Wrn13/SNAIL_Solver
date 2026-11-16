@@ -1,6 +1,6 @@
 """Shared loaders for the DRAG-sign study on the 5 MHz ridge-tracked curve.
 
-Rebuilds, for one column of ``results/drag_curve_5MHz_2026-09-22``, everything the
+Rebuilds, for one column of ``results/calibrated/drag_curve_5MHz_2026-09-22``, everything the
 spectra (`plot_pulse_spectra.py`) and the drive scan (`drag_sign_amp_scan.py`) need,
 from the STORED records only (nothing is re-calibrated here):
 
@@ -20,7 +20,7 @@ import os
 
 import numpy as np
 
-RES = "results/drag_curve_5MHz_2026-09-22"
+RES = "results/calibrated/drag_curve_5MHz_2026-09-22"
 TWO_PI = 2.0 * np.pi
 
 

@@ -26,7 +26,7 @@ export MPLBACKEND=Agg PYTHONUNBUFFERED=1
 SHARD=${SHARD:?set SHARD, e.g. SHARD=0}
 NSHARDS=${NSHARDS:?set NSHARDS, e.g. NSHARDS=4}
 PY=${PY:-.venv/bin/python}
-OUT=${OUT:-results/drag_curve_1MHz_2026-10-23}
+OUT=${OUT:-results/calibrated/drag_curve_1MHz_2026-10-23}
 LEVELS=${LEVELS:-9}
 DEVICE=${DEVICE:-6Gate4.7SNAIL.json}
 AMP=${AMP:-41}

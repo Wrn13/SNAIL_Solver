@@ -7,7 +7,7 @@ resonances, not from the analytic collision audit.
 
 The audited channels (``sweep_common._nearest_collision``, ``spectator_audit``) carry a
 static beat ``Delta_0`` and at most a linear ``stark_scale`` x chirp; the processes that
-actually leak (``docs/floquet-analysis.md``, ``results/floquet_peaks_2026-10-29``) are
+actually leak (``docs/floquet-analysis.md``, ``results/floquet/floquet_peaks_2026-10-29``) are
 Stark-swept by tens to hundreds of MHz over the pulse, so a static beat puts the DRAG
 quadrature at the wrong detuning for most of the gate. Here each channel's beat follows
 the drive through the Floquet-tracked dressed beat

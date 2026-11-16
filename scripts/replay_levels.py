@@ -9,7 +9,7 @@ exactly the pulses curve_drag_vs_bare.py scored:
             (read from CURVES, so the bare pulse is the same one, not a new refit)
 
 so any difference from CURVES is the cutoff alone: the 9-level calibration cannot see
-a coupler ladder it truncates (results/leak_sweep_eta1p3_24lvl_2026-11-02 vs the
+a coupler ladder it truncates (results/leak_sweeps/leak_sweep_eta1p3_24lvl_2026-11-02 vs the
 9-level scan near 1.85 GHz). Columns are taken every STRIDE MHz in [LO, HI] GHz.
 
 Usage:  replay_levels.py OUT.jsonl SCAN.h5[,...] CURVES.json [--levels 24]

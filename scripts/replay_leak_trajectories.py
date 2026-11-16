@@ -53,7 +53,7 @@ def run(job):
 def main():
     out = sys.argv[1]
     deltas = [float(x) for x in sys.argv[2].split(",")]
-    scan = sys.argv[3] if len(sys.argv) > 3 else "results/drag_curve_1MHz_2026-10-23"
+    scan = sys.argv[3] if len(sys.argv) > 3 else "results/calibrated/drag_curve_1MHz_2026-10-23"
     with ProcessPoolExecutor(len(deltas)) as ex:
         res = list(ex.map(run, [(d, scan) for d in deltas]))
     json.dump(res, open(out, "w"))

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The g4 x w_p leakage maps again, with the transmon-quartic model (2026-11-12, user request):
 #   H = g3 Phi_S^3 + g4 Phi_S^4 + sum_i alpha_i/12 Phi_i^4   (snail_solver/transmon_quartic_coupler.py)
-# Same grid and pulse as results/kf_g4_scan_eta2_2026-11-10 (|eta| 2, 16 levels, uncalibrated
+# Same grid and pulse as results/g4_scan/kf_g4_scan_eta2_2026-11-10 (|eta| 2, 16 levels, uncalibrated
 # sin^3, 69.4 ns; 122 g4 values 0..6 MHz, w_p 0.010..2.000 GHz at 1 MHz), devices identical but
 # for "transmon_quartic": true. GPU solver (scripts/leak_sweep_gpu.py, --cr 0.3), two stages:
 #   A  coarse: g4 every 0.1 MHz (+ 3.54) x w_p every 10 MHz  (~12k points, ~1-2 h)
@@ -12,8 +12,8 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 ts() { date '+%F %T'; }
-OUT=${OUT:-results/kf_g4_scan_tq_eta2_2026-11-12}
-CUR=${CUR:-results/kf_g4_scan_eta2_2026-11-10}
+OUT=${OUT:-results/g4_scan/kf_g4_scan_tq_eta2_2026-11-12}
+CUR=${CUR:-results/g4_scan/kf_g4_scan_eta2_2026-11-10}
 mkdir -p "$OUT/logs" "$OUT/launch"
 for p in ${WAIT_PIDS:-}; do
     echo "[$(ts)] waiting for pid $p"

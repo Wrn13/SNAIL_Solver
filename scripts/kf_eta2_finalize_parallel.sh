@@ -17,7 +17,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 ts() { date '+%F %T'; }
-R=results/drag_curve_kerrfree_eta2_16lvl_2026-11-06
+R=results/calibrated/drag_curve_kerrfree_eta2_16lvl_2026-11-06
 ENV="OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MPLBACKEND=Agg PYTHONUNBUFFERED=1"
 
 job() {                                   # job HOST PART PASS OUTNAME WORKERS

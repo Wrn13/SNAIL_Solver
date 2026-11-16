@@ -64,9 +64,9 @@ def judge(r, p):
 
 
 def main():
-    out = sys.argv[1] if len(sys.argv) > 1 else "results/floquet_peaks_2026-10-29"
+    out = sys.argv[1] if len(sys.argv) > 1 else "results/floquet/floquet_peaks_2026-10-29"
     probe = (sys.argv[2] if len(sys.argv) > 2
-             else "results/leak_sweep_24lvl_2026-10-29/probe_32lvl.jsonl")
+             else "results/leak_sweeps/leak_sweep_24lvl_2026-10-29/probe_32lvl.jsonl")
     R = [json.loads(line) for p in sorted(glob.glob(os.path.join(out, "s*.jsonl")))
          for line in open(p)]
     leak24 = {(round(float(r["w_p_GHz"]), 6), float(r["eta"])): float(r["leak"])

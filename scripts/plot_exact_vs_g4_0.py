@@ -4,7 +4,7 @@ Kerr-free Taylor coupler (g4 = 3.54 MHz) and the exact SNAIL potential (alpha = 
 (comparison.txt), as a figure.
 
 Usage:  plot_exact_vs_g4_0.py [OUT.png]
-        (default results/exact_snail_2026-11-04/figs/exact_vs_g4_0.png)
+        (default results/models/exact_snail_2026-11-04/figs/exact_vs_g4_0.png)
 """
 import os
 import sys
@@ -30,7 +30,7 @@ FLOOR = 1e-9
 
 def main():
     out = sys.argv[1] if len(sys.argv) > 1 else \
-        "results/exact_snail_2026-11-04/figs/exact_vs_g4_0.png"
+        "results/models/exact_snail_2026-11-04/figs/exact_vs_g4_0.png"
     data = {k: C.load(v) for k, v in C.RUNS.items()}
     fig, axes = plt.subplots(len(ETAS), len(BANDS), figsize=(15, 6.6), sharey=True,
                              gridspec_kw=dict(width_ratios=[hi - lo for lo, hi in BANDS]))

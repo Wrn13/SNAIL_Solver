@@ -1,14 +1,14 @@
 """Kerr-free uncalibrated leakage with the Floquet overlays, one figure set per |eta|,
 first-order processes and higher-order (virtual) processes highlighted separately.
 
-- curve: dressed leakage (top) and transfer (bottom), results/kerrfree_eta_2026-11-05;
+- curve: dressed leakage (top) and transfer (bottom), results/leak_sweeps/kerrfree_eta_2026-11-05;
 - labels: each peak's Floquet process input -> partner, k pump photons
   (floquet_peaks.py + summarize_floquet_peaks.py on the Kerr-free peaks,
-  results/floquet_peaks_kerrfree_2026-11-06/summary.csv), where the leading partner holds
+  results/floquet/floquet_peaks_kerrfree_2026-11-06/summary.csv), where the leading partner holds
   >= 50 % (full band) / 30 % (zooms) of the leak;
 - bands: coupler multiphoton resonances |000> -> |00n>, k w_p ~ n w_s, that a pulse peaking
   at this |eta| sweeps through (coupler_resonances.py on the Kerr-free Floquet map,
-  results/floquet_wide_kerrfree_2026-11-06/coupler_resonances_eta<eta>.json).
+  results/floquet/floquet_wide_kerrfree_2026-11-06/coupler_resonances_eta<eta>.json).
 
 ORDER of a process = the fewest nonlinear vertices (g3 X^3 or g4 X^4) that connect input
 and partner while absorbing |k| pump photons. It needs L = |k| + sum_i |dn_i| ladder letters
@@ -22,7 +22,7 @@ detunings). E.g. |100> -> |200>, k = 2: L = 3, first order; |110> -> |112>, k = 
 third order; 3 w_p -> w_s: L = 4, first order (g4); 5 w_p -> 2 w_s: L = 7, third order.
 Because the bands and peaks move with drive (Stark shift), every |eta| gets its own figure.
 
-Writes results/kerrfree_eta_2026-11-05/figs/floquet_overlay/leak_vs_wp_eta<eta>[_<lo>_<hi>].png
+Writes results/leak_sweeps/kerrfree_eta_2026-11-05/figs/floquet_overlay/leak_vs_wp_eta<eta>[_<lo>_<hi>].png
 
 Usage:  plot_kerrfree_floquet_overlay.py [--etas 1,1.3,1.8,2.2,2.6]
 """
@@ -44,9 +44,9 @@ from matplotlib.ticker import MultipleLocator  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import plot_leak_sweep as P  # noqa: E402
 
-SWEEP = "results/kerrfree_eta_2026-11-05"
-MAP = "results/floquet_wide_kerrfree_2026-11-06"
-SUMMARY = "results/floquet_peaks_kerrfree_2026-11-06/summary.csv"
+SWEEP = "results/leak_sweeps/kerrfree_eta_2026-11-05"
+MAP = "results/floquet/floquet_wide_kerrfree_2026-11-06"
+SUMMARY = "results/floquet/floquet_peaks_kerrfree_2026-11-06/summary.csv"
 FIRST, VIRTUAL = "#c0392b", "#2a78d6"          # first order / higher order (virtual)
 YMIN, LABEL_Y, YMAX = 1e-7, 2.0, 6e4
 SHARE_FULL, SHARE_ZOOM, SEP_FULL, SEP_ZOOM, TOP_FULL = 0.5, 0.3, 0.04, 0.006, 18

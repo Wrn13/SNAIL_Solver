@@ -15,7 +15,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 ts() { date '+%F %T'; }
-OUT=${OUT:-results/kf_g4_scan_eta2_2026-11-10}
+OUT=${OUT:-results/g4_scan/kf_g4_scan_eta2_2026-11-10}
 WP=${WP:-1.500:2.000:0.001}
 SUB=${SUB:-}
 TAG=${TAG:-kfg4}

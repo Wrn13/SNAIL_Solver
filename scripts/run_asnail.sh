@@ -7,7 +7,7 @@
 #   SHARD=1 NSHARDS=4 MODE=coarse scripts/run_asnail.sh
 #
 #   MODE=coarse  delta = -200 .. +200 MHz in 10 MHz steps x eta* = 1.0 .. 1.5 (0.1)
-#                -> results/asnail_10MHz_2026-10-26            246 columns
+#                -> results/other_device/asnail_10MHz_2026-10-26            246 columns
 #   MODE=fine    delta = -200 .. +200 MHz in  1 MHz steps at ONE eta* (ETA=1.3 ...)
 #                -> results/asnail_1MHz_eta<ETA>               401 columns
 #
@@ -32,7 +32,7 @@ MODE=${MODE:-coarse}
 case "$MODE" in
     coarse) OFFSETS=${OFFSETS:-'-0.2:0.2:41'}
             ETAS=${ETAS:-'1.0:1.5:6'}
-            OUT=${OUT:-results/asnail_10MHz_2026-10-26}
+            OUT=${OUT:-results/other_device/asnail_10MHz_2026-10-26}
             TAG="coarse_s${SHARD}of${NSHARDS}" ;;
     fine)   ETA=${ETA:?MODE=fine needs ETA, e.g. ETA=1.3}
             OFFSETS=${OFFSETS:-'-0.2:0.2:401'}

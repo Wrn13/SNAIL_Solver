@@ -10,11 +10,11 @@ import sys
 import numpy as np
 
 RUNS = {
-    "g4=0": ["results/leak_sweep_eta1p3_24lvl_2026-11-02/s*of4.jsonl",
-             "results/leak_sweep_24lvl_2026-10-29/**/*.jsonl"],
-    "KF-Taylor": ["results/kerrfree_2026-11-04/s*of4.jsonl"],
-    "exact a=0.15": ["results/exact_snail_2026-11-04/alpha015/s*of4.jsonl"],
-    "exact a=0.20": ["results/exact_snail_2026-11-04/alpha020/s*of4.jsonl"],
+    "g4=0": ["results/leak_sweeps/leak_sweep_eta1p3_24lvl_2026-11-02/s*of4.jsonl",
+             "results/leak_sweeps/leak_sweep_24lvl_2026-10-29/**/*.jsonl"],
+    "KF-Taylor": ["results/models/kerrfree_2026-11-04/s*of4.jsonl"],
+    "exact a=0.15": ["results/models/exact_snail_2026-11-04/alpha015/s*of4.jsonl"],
+    "exact a=0.20": ["results/models/exact_snail_2026-11-04/alpha020/s*of4.jsonl"],
 }
 BANDS = [(0.40, 0.50), (1.19, 1.34), (1.50, 1.75), (1.80, 1.95), (1.555, 1.592)]
 

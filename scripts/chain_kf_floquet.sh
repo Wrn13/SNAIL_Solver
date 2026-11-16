@@ -6,7 +6,7 @@
 #   2. Floquet follow-up of the 259 Kerr-free peaks (all 5 eta), 24 levels -> process labels
 # The paused calibration is NOT resumed.
 #
-#   nohup setsid scripts/chain_kf_floquet.sh > results/chain_2026-11-06.log 2>&1 &
+#   nohup setsid scripts/chain_kf_floquet.sh > results/logs/chain_2026-11-06.log 2>&1 &
 set -uo pipefail
 cd "$(dirname "$0")/.."
 ts() { date '+%F %T'; }
@@ -17,9 +17,9 @@ for n in 05 06 07 08; do
     hosts+=("$h")
 done
 export HOSTS="${hosts[*]}"
-W=results/floquet_wide_kerrfree_2026-11-06
-K=results/floquet_peaks_kerrfree_2026-11-06
-SRC=results/kerrfree_eta_2026-11-05
+W=results/floquet/floquet_wide_kerrfree_2026-11-06
+K=results/floquet/floquet_peaks_kerrfree_2026-11-06
+SRC=results/leak_sweeps/kerrfree_eta_2026-11-05
 
 scripts/grid.sh check || exit 1
 scripts/grid.sh sync || exit 1

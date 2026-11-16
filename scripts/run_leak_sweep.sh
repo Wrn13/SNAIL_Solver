@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # One shard of the uncalibrated leakage sweep (scripts/leak_sweep.py), for grid.sh:
 #
-#   HOSTS="..." scripts/grid.sh launch OUT=results/leak_sweep_2026-10-29 scripts/run_leak_sweep.sh
+#   HOSTS="..." scripts/grid.sh launch OUT=results/leak_sweeps/leak_sweep_2026-10-29 scripts/run_leak_sweep.sh
 #
 # Reads SHARD/NSHARDS from grid.sh. Writes the provenance record first and refuses to
 # start without it.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
-OUT=${OUT:-results/leak_sweep_2026-10-29}
+OUT=${OUT:-results/leak_sweeps/leak_sweep_2026-10-29}
 SHARD=${SHARD:-0} NSHARDS=${NSHARDS:-1}
 WORKERS=${WORKERS:-$(( $(nproc --all) - 2 ))}
 PY=${PY:-.venv/bin/python}

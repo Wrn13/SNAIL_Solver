@@ -4,9 +4,9 @@
 Kerr-free 24-level sweep, plus the 3 w_p ~ w_s resonance at 1.570 GHz (n_c ~ 6) --
 re-run at fewer coupler levels for three couplers:
 
-    g4=0       results/floquet_wide_2026-10-28/device.json   (reference: leak_sweep_eta1p3_24lvl_2026-11-02)
-    kerrfree   results/kerrfree_2026-11-04/device.json        (reference: kerrfree_2026-11-04)
-    exact015   results/exact_snail_2026-11-04/alpha015/device.json (reference: exact_snail_2026-11-04/alpha015)
+    g4=0       results/floquet/floquet_wide_2026-10-28/device.json   (reference: leak_sweep_eta1p3_24lvl_2026-11-02)
+    kerrfree   results/models/kerrfree_2026-11-04/device.json        (reference: kerrfree_2026-11-04)
+    exact015   results/models/exact_snail_2026-11-04/alpha015/device.json (reference: exact_snail_2026-11-04/alpha015)
 
 The 24-level reference is taken from those sweeps (same code, same point). Writes
 OUT/<model>.jsonl, one leak_sweep record per line plus "model"; a re-run skips done
@@ -28,14 +28,14 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 MODELS = {
-    "g4=0": "results/floquet_wide_2026-10-28/device.json",
-    "kerrfree": "results/kerrfree_2026-11-04/device.json",
-    "exact015": "results/exact_snail_2026-11-04/alpha015/device.json",
+    "g4=0": "results/floquet/floquet_wide_2026-10-28/device.json",
+    "kerrfree": "results/models/kerrfree_2026-11-04/device.json",
+    "exact015": "results/models/exact_snail_2026-11-04/alpha015/device.json",
 }
 REFS = {
-    "g4=0": "results/leak_sweep_eta1p3_24lvl_2026-11-02/s*of4.jsonl",
-    "kerrfree": "results/kerrfree_2026-11-04/s*of4.jsonl",
-    "exact015": "results/exact_snail_2026-11-04/alpha015/s*of4.jsonl",
+    "g4=0": "results/leak_sweeps/leak_sweep_eta1p3_24lvl_2026-11-02/s*of4.jsonl",
+    "kerrfree": "results/models/kerrfree_2026-11-04/s*of4.jsonl",
+    "exact015": "results/models/exact_snail_2026-11-04/alpha015/s*of4.jsonl",
 }
 ETA = 1.3
 WPS = [0.410, 0.462, 0.496,  1.206, 1.232, 1.328,  1.520, 1.570, 1.644, 1.722,

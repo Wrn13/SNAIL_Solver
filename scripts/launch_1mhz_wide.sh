@@ -22,7 +22,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-export OUT=${OUT:-results/drag_curve_1MHz_2026-10-23}
+export OUT=${OUT:-results/calibrated/drag_curve_1MHz_2026-10-23}
 export NAME=${NAME:-wide1mhz}
 export COLLECT=$OUT
 export POLL=${POLL:-300}

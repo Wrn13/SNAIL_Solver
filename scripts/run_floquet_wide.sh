@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One shard of the wide-band Floquet map (scripts/floquet_wide_map.py), for grid.sh:
 #
-#   HOSTS="..." scripts/grid.sh launch OUT=results/floquet_wide_kerrfree_2026-11-06 \
+#   HOSTS="..." scripts/grid.sh launch OUT=results/floquet/floquet_wide_kerrfree_2026-11-06 \
 #       ETA_MAX=2.6 N_ETA=348 scripts/run_floquet_wide.sh
 #
 # The device is OUT/device.json ({"device", "branch"}), which must already be there.

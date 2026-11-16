@@ -14,7 +14,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 ts() { date '+%F %T'; }
-R=results/drag_curve_kerrfree_eta2_16lvl_2026-11-06
+R=results/calibrated/drag_curve_kerrfree_eta2_16lvl_2026-11-06
 OUT=$R/lo_passC
 DEV=devices/6Gate4.7SNAIL_kerrfree.json
 hosts=()

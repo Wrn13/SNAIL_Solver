@@ -5,7 +5,7 @@ it), then relabels the captured figure: bare axis labels, a symbolic title, and 
 legend without entries that drew nothing.
 
     .venv/bin/python scripts/polish_column_ridge.py \
-        results/drag_curve_5MHz_2026-09-22/passC_ridge/eta1p3_full.h5 d0p035_eta1p3
+        results/calibrated/drag_curve_5MHz_2026-09-22/passC_ridge/eta1p3_full.h5 d0p035_eta1p3
 """
 import argparse
 import os

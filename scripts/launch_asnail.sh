@@ -19,7 +19,7 @@ cd "$(dirname "$0")/.."
 
 export MODE=${MODE:-coarse}
 case "$MODE" in
-    coarse) export OUT=${OUT:-results/asnail_10MHz_2026-10-26} ;;
+    coarse) export OUT=${OUT:-results/other_device/asnail_10MHz_2026-10-26} ;;
     fine)   : "${ETA:?MODE=fine needs ETA, e.g. ETA=1.3}"
             export OUT=${OUT:-results/asnail_1MHz_eta$(printf '%g' "$ETA" | tr '.' 'p')} ;;
     *) echo "MODE=$MODE: expected coarse or fine" >&2; exit 2 ;;

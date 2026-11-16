@@ -22,7 +22,7 @@ from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 
-SCAN = "results/drag_curve_1MHz_2026-10-23"
+SCAN = "results/calibrated/drag_curve_1MHz_2026-10-23"
 # name: (initial, final, k pump quanta, label); "doublet" is the |100>/|010> pair on the
 # |100> zone, so a process from |010> carries one pump quantum more here
 PROCESSES = {

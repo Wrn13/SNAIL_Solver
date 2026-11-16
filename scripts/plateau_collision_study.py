@@ -56,7 +56,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "src"))
 
 INIT, TGT, DOUBLE = [0, 1, 0], [1, 0, 0], [1, 1, 0]
-DEFAULT_LAWS = os.path.join(REPO, "results", "drag_curve_5MHz_2026-09-22",
+DEFAULT_LAWS = os.path.join(REPO, "results", "calibrated", "drag_curve_5MHz_2026-09-22",
                             "passA_nodrag", "columns")
 
 

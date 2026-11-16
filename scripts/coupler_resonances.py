@@ -13,7 +13,7 @@ is capped at 3 because 9 levels hold |00n> only for n <= 4 (cutoff - 5).
 Nothing is recomputed -- the map's stored diabatic energies are read.
 
 Usage:  coupler_resonances.py [MAP_DIR] [OUT_JSON] [--eta-pk 1.0]
-        (default results/floquet_wide_2026-10-28 -> MAP_DIR/coupler_resonances.json)
+        (default results/floquet/floquet_wide_2026-10-28 -> MAP_DIR/coupler_resonances.json)
 """
 import argparse
 import glob
@@ -82,7 +82,7 @@ def bands(hits, step):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("map_dir", nargs="?", default="results/floquet_wide_2026-10-28")
+    ap.add_argument("map_dir", nargs="?", default="results/floquet/floquet_wide_2026-10-28")
     ap.add_argument("out", nargs="?", default=None)
     ap.add_argument("--eta-pk", type=float, default=1.0)
     a = ap.parse_args()

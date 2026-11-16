@@ -1,13 +1,13 @@
 """plot_leak_sweep.py's figures for a chosen set of |eta|, merged from several sweeps.
 
 The 24-level sweeps were run in pieces (|eta| = 1, 1.4, 1.8, 2.2, 2.6 in
-results/leak_sweep_24lvl_2026-10-29; 1.3 and 1.1, 1.2 in their own directories). This
+results/leak_sweeps/leak_sweep_24lvl_2026-10-29; 1.3 and 1.1, 1.2 in their own directories). This
 merges them, keeps only ETAS, and draws the full-band and per-band figures with the
 Floquet labels (no coupler bands) into FIGDIR, so the source sweeps' figs/ and
 peaks.csv are left as they are.
 
 Usage:  plot_leak_sweep_etas.py FIGDIR SWEEP_DIR[,SWEEP_DIR...] [--etas 1,1.1,1.2,1.3,1.4]
-            [--summary results/floquet_peaks_2026-10-29/summary.csv]
+            [--summary results/floquet/floquet_peaks_2026-10-29/summary.csv]
 """
 import argparse
 import os
@@ -22,7 +22,7 @@ def main():
     ap.add_argument("figdir")
     ap.add_argument("sweeps")
     ap.add_argument("--etas", default="1,1.1,1.2,1.3,1.4")
-    ap.add_argument("--summary", default="results/floquet_peaks_2026-10-29/summary.csv")
+    ap.add_argument("--summary", default="results/floquet/floquet_peaks_2026-10-29/summary.csv")
     a = ap.parse_args()
     keep = [float(x) for x in a.etas.split(",")]
     data = {}

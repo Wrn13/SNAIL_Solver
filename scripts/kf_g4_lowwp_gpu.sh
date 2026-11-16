@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The w_p = 0.010..1.499 GHz extension of the g4 scan (all 122 g4 values in
-# results/kf_g4_scan_eta2_2026-11-10), on the GPUs with scripts/leak_sweep_gpu.py instead of
+# results/g4_scan/kf_g4_scan_eta2_2026-11-10), on the GPUs with scripts/leak_sweep_gpu.py instead of
 # the CPU leak_sweep.py (2026-11-11, user request; replaces the queued CPU run, ~40 h).
 # leak_sweep_gpu.py needs the jax_engine SinePowerRamp fix of the same day and matched the
 # stored QuTiP rows to <= 2e-6 at --cr 0.3 (README of the results dir).
@@ -13,7 +13,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 ts() { date '+%F %T'; }
-OUT=${OUT:-results/kf_g4_scan_eta2_2026-11-10}
+OUT=${OUT:-results/g4_scan/kf_g4_scan_eta2_2026-11-10}
 L=$OUT/lowwp
 WP=${WP:-0.010:1.499:0.001}
 CR=${CR:-0.3}

@@ -36,7 +36,7 @@ REMOTE_DIR=${REMOTE_DIR:-$REPO}
 NAME=${NAME:-grid}
 COLLECT=${COLLECT:-results}
 POLL=${POLL:-60}
-LOGDIR=results/grid_logs
+LOGDIR=results/logs/grid
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=30)
 
 if [[ -z "${HOSTS:-}" && -f scripts/grid_hosts ]]; then

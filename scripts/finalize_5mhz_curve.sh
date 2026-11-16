@@ -20,7 +20,7 @@ export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 export MPLBACKEND=Agg PYTHONUNBUFFERED=1
 
 PY=${PY:-.venv/bin/python}
-OUT=${OUT:-results/drag_curve_5MHz_2026-09-22}
+OUT=${OUT:-results/calibrated/drag_curve_5MHz_2026-09-22}
 WORKERS=${WORKERS:-12}
 DEVICE=${DEVICE:-devices/6Gate4.7SNAIL.json}
 

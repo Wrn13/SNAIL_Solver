@@ -14,7 +14,7 @@
 #   6. peaks_lo  1 MHz around the peaks at w_p < 1.75 (52 columns), pass A + C
 #   7. finalize_5mhz_fine.sh on every part
 # Peak columns: +-5 MHz around every Kerr-free uncalibrated leakage peak at |eta| = 1.8 and
-# 2.2 (results/floquet_peaks_kerrfree_2026-11-06/peaks.csv; |eta| = 2.0 peaks lie between,
+# 2.2 (results/floquet/floquet_peaks_kerrfree_2026-11-06/peaks.csv; |eta| = 2.0 peaks lie between,
 # Stark-shifted), windows < 5 MHz apart joined, the 1.55-1.63 heating band and features
 # wider than 30 MHz left to the 5 MHz grid, 5 MHz-grid points dropped (already in hi/lo):
 # R/peaks_{hi,lo}_offsets.txt. Separate OUT dirs because run_1mhz_wide.sh's per-shard .done
@@ -22,7 +22,7 @@
 # so a later full 1 MHz refinement (scripts/kf_eta2_refine_1mhz.sh) reuses every column.
 # Stop at any time: NAME=kfe2 scripts/grid.sh stop, then kill this script.
 #
-#   nohup setsid scripts/chain_kf_eta2_calib.sh > results/chain_kf_eta2_calib.log 2>&1 &
+#   nohup setsid scripts/chain_kf_eta2_calib.sh > results/logs/chain_kf_eta2_calib.log 2>&1 &
 set -uo pipefail
 cd "$(dirname "$0")/.."
 ts() { date '+%F %T'; }
@@ -33,7 +33,7 @@ for n in 05 06 07 08; do
     hosts+=("$h")
 done
 export HOSTS="${hosts[*]}"
-R=results/drag_curve_kerrfree_eta2_16lvl_2026-11-06
+R=results/calibrated/drag_curve_kerrfree_eta2_16lvl_2026-11-06
 DEV=devices/6Gate4.7SNAIL_kerrfree.json
 GATE_ARGS=${GATE_ARGS:-}
 COMMON=(DEVICE=$DEV LEVELS=16 ETA=2.0)

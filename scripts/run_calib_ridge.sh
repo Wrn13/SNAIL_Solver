@@ -2,14 +2,14 @@
 # One shard of a calibrated bare + chirp run in which EVERY column chirps along its
 # measured ridge, for grid.sh:
 #
-#   HOSTS="..." NAME=wp46 scripts/grid.sh launch OUT=results/calib_wp0p4_0p6_2026-11-03 \
+#   HOSTS="..." NAME=wp46 scripts/grid.sh launch OUT=results/calibrated/calib_wp0p4_0p6_2026-11-03 \
 #       OFFSETS='-1.35:-1.15:201' scripts/run_calib_ridge.sh
 #
 # Pass A of scripts/run_1mhz_wide.sh (same flags, --max-drag-channels 0), plus
 # --chirp-free-max-frac 0: a ridge swing below 10% of a half-linewidth is chirped
 # rather than dropped (no_measurable_shift), so the chirp trace never silently equals
 # the bare one. Railed or unusable ridges stay chirp-free (exclusions). This is what
-# results/calib_lowwp_2026-11-02 needed a replay (run_lowwp_ridge_chirp.sh) to get.
+# results/calibrated/calib_lowwp_2026-11-02 needed a replay (run_lowwp_ridge_chirp.sh) to get.
 # OFFSETS are delta = w_p - w_a/2 (GHz). Writes the provenance record first.
 # Output: $OUT/passA_ridge/ ; score with curve_drag_vs_bare.py, plot with
 # plot_chirp_vs_bare.py.
