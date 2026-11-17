@@ -20,6 +20,8 @@ import matplotlib.colors as mcolors  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
+ETA = os.environ.get("KF_ETA", "2.0")      # title labels only (default: the |eta| = 2 scan)
+
 BANDS = [(1.50, 1.55), (1.63, 1.69), (1.76, 1.80), (1.80, 1.88), (1.88, 1.96), (1.96, 2.00)]
 HEAT = (1.55, 1.63)          # w_s/n coupler-heating band, shaded
 FLOOR = 1e-6
@@ -85,18 +87,27 @@ def main():
     L = np.array([np.maximum(data[g]["leak"], FLOOR) for g in full])
     T = np.array([data[g]["transfer"] for g in full])
     p0 = axes[0].pcolormesh(edges_w, edges_g, L, norm=mcolors.LogNorm(1e-4, 1), cmap="magma_r")
-    fig.colorbar(p0, ax=axes[0], label="leakage")
+    fig.colorbar(p0, ax=axes[0], label="leakage", pad=0.07)
     p1 = axes[1].pcolormesh(edges_w, edges_g, T, vmin=0, vmax=1, cmap="viridis")
-    fig.colorbar(p1, ax=axes[1], label="transfer |⟨010|U|100⟩|²")
+    fig.colorbar(p1, ax=axes[1], label="transfer |⟨010|U|100⟩|²", pad=0.07)
+    kg = np.array(sorted(K))
+    kv = np.array([K[g] for g in kg])
     for ax in axes:
+        # left: g4 every 0.5 MHz; right: the coupler self-Kerr K(g4) from kerr_table.json
         ax.set_ylabel("g4 (MHz)")
+        ax.set_yticks(np.arange(0, gg[-1] + 1e-9, 0.5))
         ax.axhline(3.54, color="w", lw=0.8, ls="--")
-        tk = [g for g in gg if abs(g * 4 - round(g * 4)) < 1e-6 or abs(g - 3.54) < 1e-6]
-        ax.set_yticks(tk)
-        ax.set_yticklabels([glabel(g, K).replace("g4 = ", "") for g in tk], fontsize=7)
+        ax.text(0.995, 3.54, "K = 0 (g4 = 3.54)", color="w", fontsize=7, ha="right", va="bottom",
+                transform=ax.get_yaxis_transform(),
+                bbox=dict(boxstyle="round,pad=0.15", fc="k", ec="none", alpha=0.55))
+        if len(kg) > 1:
+            sec = ax.secondary_yaxis("right", functions=(lambda g: np.interp(g, kg, kv),
+                                                         lambda k: np.interp(k, kv, kg)))
+            sec.set_yticks(np.arange(-50, kv.max() + 1e-9, 10))
+            sec.set_ylabel("coupler self-Kerr K (MHz)")
     axes[1].set_xlabel("ω_p (GHz)")
-    fig.suptitle("Uncalibrated gate, |η| = 2.0, 16 coupler levels: leakage and transfer vs "
-                 "ω_p and g4 (dashed: Kerr-free 3.54 MHz; K in MHz)", fontsize=10)
+    fig.suptitle(f"Uncalibrated gate, |η| = {ETA}, 16 coupler levels: leakage and transfer vs "
+                 "ω_p and g4", fontsize=10)
     fig.tight_layout()
     fig.savefig(os.path.join(figs, "g4_maps.png"), dpi=140)
     plt.close(fig)
@@ -122,13 +133,13 @@ def main():
     sm = plt.cm.ScalarMappable(cmap=cmap, norm=plt.Normalize(G0, G1))
     fig.colorbar(sm, ax=axes, label="g4 (MHz)", pad=0.01)
     fig.subplots_adjust(left=0.07, right=0.9, top=0.93, bottom=0.07, hspace=0.08)
-    fig.suptitle("Uncalibrated gate, |η| = 2.0: one line per g4 (black: Kerr-free; grey "
+    fig.suptitle(f"Uncalibrated gate, |η| = {ETA}: one line per g4 (black: Kerr-free; grey "
                  "band: ω_s/n coupler heating)", fontsize=10)
     fig.savefig(os.path.join(figs, "g4_lines.png"), dpi=140)
     plt.close(fig)
 
     # ---- band summary ---------------------------------------------------------------
-    S = [f"Uncalibrated |eta| = 2.0 gate vs g4; K = dressed coupler self-Kerr (MHz, mean "
+    S = [f"Uncalibrated |eta| = {ETA} gate vs g4; K = dressed coupler self-Kerr (MHz, mean "
          f"over w_p in kerr_table.json)\n"]
     stats = {}
     for lo, hi in BANDS:

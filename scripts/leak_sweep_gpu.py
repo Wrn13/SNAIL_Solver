@@ -206,13 +206,16 @@ def main():
     n = int(n)
     idx = [int(x) for x in idx.split(",")]
     i = idx[0]
+    # Shard the FULL job list first, then drop points already done. (Filtering first made the
+    # strided partition depend on which rows each box could see: boxes with different local
+    # rows dealt different lists, so points were run twice or by nobody -- 2026-11-16.)
     jobs = []
     for g in spec["groups"]:
-        done = done_points(g["out"])
         jobs += [(g["device"], g["out"], float(w), (g.get("chirps") or {}).get(f"{float(w):.3f}"))
-                 for w in g["wp"]
-                 if round(float(w), 6) not in done]
+                 for w in g["wp"]]
     jobs = [j for k, j in enumerate(jobs) if k % n in idx]
+    done = {out: done_points(out) for out in {j[1] for j in jobs}}
+    jobs = [j for j in jobs if round(j[2], 6) not in done[j[1]]]
     print(f"shards {idx}/{n} on {jax.devices()}: {len(jobs)} points to run", flush=True)
     t_start, ndone = time.time(), 0
     by = {}

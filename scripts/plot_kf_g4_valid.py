@@ -22,6 +22,9 @@ matplotlib.use("Agg")
 import matplotlib.colors as mcolors  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
+
+ETA = os.environ.get("KF_ETA", "2.0")      # title labels only (default: the |eta| = 2 scan)
+TG = os.environ.get("KF_TG", "69.4")
 from matplotlib.patches import Patch  # noqa: E402
 
 KF = 3.54
@@ -121,7 +124,7 @@ def main():
         print("->", p)
 
     os.makedirs(os.path.join(a.out, "figs"), exist_ok=True)
-    sub = (f"|η| = 2.0, 16 coupler levels; overheated = population in the top coupler level "
+    sub = (f"|η| = {ETA}, 16 coupler levels; overheated = population in the top coupler level "
            f"> {a.thresh:g} during the pulse")
     frame("Uncalibrated gate leakage vs ω_p and g4, overheated couplers in red\n" + sub,
           "g4_leak_overheated.png", mask_hot=False, blot=True)
@@ -152,7 +155,7 @@ def main():
     ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(0, -0.08), ncol=4,
               frameon=False, fontsize=9)
     ax.set_title(f"Uncalibrated gate: where leakage < {a.good:g}, vs ω_p and g4\n"
-                 f"|η| = 2.0, 16 coupler levels, no calibration (sin³ pulse, t_g = 69.4 ns)", fontsize=11)
+                 f"|η| = {ETA}, 16 coupler levels, no calibration (sin³ pulse, t_g = {TG} ns)", fontsize=11)
     fig.tight_layout()
     pth = os.path.join(a.out, "figs", "g4_leak_threshold.png")
     fig.savefig(pth, dpi=150)
