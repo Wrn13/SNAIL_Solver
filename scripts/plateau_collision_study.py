@@ -24,14 +24,14 @@ Knobs (A, C, D at fixed iSWAP area; B deliberately releases it):
     D  plateau phase modulation Phi = A sin(w_m t) (--phasemod), exploratory
 
 Every knob-A point first CALIBRATES its carrier on the flat top (max transfer,
-``--cal-span-MHz``): at strong drive the quartic-dominated pass-A law misplaces the
-plateau resonance by several MHz, and mistuned gates would measure the law's error
-(reported as ``law_error_MHz``), not the collisions. Knob B then scans the plateau
+``--cal-span-MHz``): the shaped-pulse ridge need not put a flat top on resonance, and
+mistuned gates would measure that offset (reported as ``law_error_MHz``), not the
+collisions. Knob B then scans the plateau
 length at fixed drive (length calibration and collision-period sync are one scan), and
 C/D are centred on the calibrated carrier and the best B length.
 
-The Stark law (``k2``, ``k4``, static ``wp_offset``) is READ from the pass-A column
-caches of the running 5 MHz scan; nothing there is written. Outputs go to ``--out``.
+The Stark shift (the column's measured ridge, read from its stored Rabi table, and the
+static ``wp_offset``) is READ from the pass-A column caches; nothing there is written. Outputs go to ``--out``.
 
     .venv/bin/python scripts/plateau_collision_study.py --deltas=-0.06,0.015,0.04 \
         --eta 1.3 --jobs 8
@@ -77,8 +77,20 @@ def load_column(laws_dir: str, delta_GHz: float, eta: float) -> Dict[str, Any]:
     with open(path) as fh:
         col = json.load(fh)
     if not col.get("ok") or not col.get("chirp"):
-        raise ValueError(f"{path}: column has no Stark law ({col.get('error')})")
+        raise ValueError(f"{path}: column did not calibrate ({col.get('error')})")
+    col["_rabi_npz"] = path[:-len(".json")] + "_rabi.npz"
     return col
+
+
+def column_ridge_law(col: Dict[str, Any], cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """The column's measured ridge (`ridge_chirp.law_from_table` of its stored table)."""
+    from snail_solver.ridge_chirp import law_from_table
+    from snail_solver.ridge_refit import load_npz_rabi
+    if not os.path.exists(col["_rabi_npz"]):
+        raise FileNotFoundError(f"no stored Rabi table at {col['_rabi_npz']}")
+    return law_from_table(load_npz_rabi(col["_rabi_npz"]), cfg,
+                          float(col["target_eta"]),
+                          contrast_min=float(col.get("contrast_min", 0.35)))
 
 
 def column_config(device: Dict[str, Any], col: Dict[str, Any], levels: int,
@@ -429,14 +441,14 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"[{tag}] skipped: {exc}", flush=True)
             continue
         cfg = column_config(device, col, args.levels, args.branch)
-        law = col["chirp"]
+        law = column_ridge_law(col, cfg)
         wp0 = float(col["operating_point"]["wp_offset_GHz"])
-        carrier = lambda e: pp.plateau_carrier_GHz(wp0, law["k2"], law["k4"], e)  # noqa: E731
+        carrier = lambda e: pp.plateau_carrier_GHz(wp0, law, e)  # noqa: E731
         base = dict(config=cfg, solver=solver, dt_flat_ns=args.dt_flat_ns,
                     cal_span_MHz=args.cal_span_MHz, cal_points=args.cal_points,
                     slow_factor=args.slow_factor,
                     match_tol_MHz=args.match_tol_MHz, pm_edge_ns=args.pm_edge_ns)
-        print(f"[{tag}] law k2={law['k2']:.3f} k4={law['k4']:.3f} MHz, "
+        print(f"[{tag}] ridge swing {law['excursion_MHz']:.3f} MHz at eta*, "
               f"wp0={wp0 * 1e3:.3f} MHz", flush=True)
 
         # --- A: plateau drive (x ramp time), carrier calibrated on each flat top

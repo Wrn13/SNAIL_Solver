@@ -1,53 +1,32 @@
-"""The Stark law read off the measured ridge itself, not a truncated power series.
+"""The chirp read off the measured Rabi ridge.
 
-``tune_up`` fits the Rabi ridge with ``delta0 + k2|eta|^2 + k4|eta|^4`` and builds
-the chirp from that. Two failures follow from the TRUNCATION, not the measurement:
+``tune_up`` step 1 measures, at each peak drive ``eta``, the pump offset ``R(eta)`` at
+which a gate-shaped pulse transfers best (the ridge). This module turns that ridge
+into the shift ``delta(|eta|)`` the chirp follows, with no fitted functional form:
 
-* where the series does not converge (``|k4 eta*^4 / k2 eta*^2| > 0.25``; 38/61
-  columns of the 2026-09-22 5 MHz grid) the chirp rests on a law that is not a law;
-* where an avoided crossing moves through the drive sweep, the ridge steeps sharply
-  (+60 MHz, eta* = 1.3: 2 MHz inside one 0.026 step of |eta|, against a 4.7 MHz
-  half-linewidth) and no low-order polynomial follows it, so the column was declared
-  a ``StarkCrossingInSweep`` and calibrated with NO chirp -- although the ridge is
-  the peak of P(|10>), which is exactly what the gate transfers into.
+1. **Track** (:func:`track_ridge`): rows the whole-row gate rejected are recovered by
+   re-fitting each only in a window around where the rows below put the ridge, so a
+   competing peak elsewhere in the row cannot capture it.
+2. **Smooth at the ridge's own noise** (:func:`ridge_law`): ``delta`` is piecewise
+   linear in ``|eta|^2`` on the measured drives, with ``delta(0) = 0`` and a static
+   ``delta0``. A second-difference penalty is set by the DISCREPANCY principle: the
+   smoothest ridge that still reproduces the measured one to ``2 sigma``, ``sigma``
+   being its row-to-row noise (robust, from second differences; floor 0.01 MHz).
+3. **Static part**: ``delta0`` is the drive-independent offset (a carrier retune,
+   never chirped).
+4. **Pointwise** (:func:`law_from_table`): a gate-shaped probe reports the shift
+   averaged over its own envelope with the Rabi weight ``sin theta(t)``, so the
+   drive-dependent part is divided by that average's ``M2``
+   (:func:`stark_chirp.stark_moments`).
 
-Here the instantaneous shift ``delta(x)``, ``x = |eta|``, is a piecewise-linear
-function of ``x^2`` on the measured drives (so ``delta ~ x^2`` near zero, as a Stark
-shift must be), with ``delta(0) = 0`` and a static ``delta0``. A SHAPED probe reports
-the envelope average ``R(eta) = delta0 + int w(u) delta(eta s(u)) du`` (the same
-operator whose polynomial special case is :func:`stark_chirp.stark_moments`'s
-``M2``/``M4``), so the nodes are found by regularized least squares through that
-operator; for a constant probe the operator is plain interpolation.
-
-The inversion is ill-posed (the operator averages), so it is regularized by a
-second-difference penalty and the weight is set by the DISCREPANCY principle: the
-smoothest law that still reproduces the ridge to ``2 sigma``, with ``sigma`` the
-ridge's own row-to-row noise (robust, from its second differences, so a crossing's
-few large steps do not inflate it; floor 0.01 MHz). The 2026-09-22 ridges carry
-``sigma ~ 0.005 MHz``. A fixed 0.1 MHz tolerance over-smooths them (0.13 MHz law error
-on a clean column); cross-validation under-smooths a near-noiseless ridge and rings.
-
-Past the last row that measured (rejected rows at the top of a sweep), the shift is
-HELD at its last value, the pipeline's held-row convention: it under-states the shift
-rather than extrapolate a slope the data never showed.
-
-Two modes in :func:`law_from_table`:
-
-* ``direct`` (default): the ridge IS the law, smoothed at its own noise level, with
-  the drive-dependent part divided by the shaped probe's ``M2``. Exact for the
-  ``|eta|^2`` term, ~10% low on ``|eta|^4`` (``M4/M2 = 0.90`` for the m=3 sine-power
-  envelope), and it cannot ring: it follows a step as measured.
-* ``deconvolve``: the regularized inversion above. Unbiased on a smooth ridge, but it
-  oscillates by ~1 MHz through a crossing (+60 MHz: 4.5 -> 3.6 -> 5.4 MHz).
+Past the last row that measured, the shift is HELD at its last value: it
+under-states the shift rather than extrapolate a slope the data never showed.
 
 No solve happens here: everything is linear algebra on a stored Rabi table.
 """
-from typing import Any, Callable, Dict, Optional, Sequence
+from typing import Any, Dict, Optional, Sequence
 
 import numpy as np
-
-#: Quadrature points over the pulse for the shaped-probe operator.
-N_PULSE_QUAD = 801
 
 #: Search range for the second-difference penalty, relative to ||A^T W A||.
 LAMBDA_GRID = np.logspace(-6, 3, 37)
@@ -71,31 +50,6 @@ def ridge_noise_MHz(ridge_MHz: Sequence[float]) -> float:
     return float(1.4826 * np.median(np.abs(d2)) / np.sqrt(6.0))
 
 
-def probe_weight(shape_fn: Callable, weighting: str, u: np.ndarray) -> np.ndarray:
-    """The chevron's averaging weight over the pulse, normalized to unit trapezoid area.
-
-    Same three conventions as :func:`stark_chirp.stark_moments` (``rabi``:
-    ``sin theta(t)``; ``coupling``: ``|eta(t)|``; ``uniform``: 1). `u` ascending on
-    ``[-1, 1]``.
-    """
-    from snail_solver.stark_chirp import MOMENT_WEIGHTINGS, rabi_angle
-    weighting = str(weighting)
-    if weighting not in MOMENT_WEIGHTINGS:
-        raise ValueError(f"weighting={weighting!r}: expected one of "
-                         f"{list(MOMENT_WEIGHTINGS)}")
-    f = np.clip(np.asarray(shape_fn(u), dtype=float), 0.0, None)
-    if weighting == "uniform":
-        w = np.ones_like(u)
-    elif weighting == "coupling":
-        w = np.sqrt(f)
-    else:
-        w = np.sin(rabi_angle(shape_fn, u))
-    norm = np.trapz(w, u)
-    if not np.isfinite(norm) or norm <= 0.0:
-        raise ValueError(f"{weighting} weighting has no positive normalization")
-    return w / norm
-
-
 def _hat_matrix(x2_eval: np.ndarray, nodes2: np.ndarray) -> np.ndarray:
     """``H[k, j]``: weight of node j in the piecewise-linear interpolant (in x^2) at
     each evaluation point; the node at 0 is EXCLUDED (``delta(0) = 0`` is pinned)."""
@@ -112,7 +66,6 @@ def _hat_matrix(x2_eval: np.ndarray, nodes2: np.ndarray) -> np.ndarray:
 
 def ridge_law(eta: Sequence[float], ridge_MHz: Sequence[float], *,
               weights: Optional[Sequence[float]] = None,
-              shape_fn: Optional[Callable] = None, weighting: str = "rabi",
               noise_MHz: Optional[float] = None,
               lam: Optional[float] = None) -> Dict[str, Any]:
     """The pointwise shift ``delta(|eta|)`` (MHz) that reproduces a measured ridge.
@@ -124,11 +77,6 @@ def ridge_law(eta: Sequence[float], ridge_MHz: Sequence[float], *,
         skipped (dropped chevrons).
     weights : sequence, optional
         Per-row fit weights (the table's ``quality``); default 1.
-    shape_fn : callable, optional
-        ``f(u) = |eta(u)|^2 / eta_peak^2`` on ``u in [-1, 1]`` for a SHAPED probe;
-        None for a constant probe (the ridge is then pointwise already).
-    weighting : str
-        The shaped probe's averaging convention (see :func:`probe_weight`).
     noise_MHz : float, optional
         The rms ridge misfit allowed; the LARGEST smoothing weight within it wins.
         Default ``max(NOISE_FACTOR * ridge_noise_MHz, NOISE_FLOOR_MHZ)``.
@@ -140,8 +88,7 @@ def ridge_law(eta: Sequence[float], ridge_MHz: Sequence[float], *,
     dict
         ``nodes_eta`` (0 then the measured drives), ``delta_MHz`` at the nodes
         (``delta[0] = 0``), ``delta0`` (static, MHz), ``resid_MHz`` (rms of the
-        reproduced ridge), ``lam``, ``noise_MHz``, ``n_used``, ``shaped``,
-        ``weighting``.
+        reproduced ridge), ``lam``, ``noise_MHz``, ``n_used``.
     """
     eta = np.asarray(eta, dtype=float)
     R = np.asarray(ridge_MHz, dtype=float)
@@ -160,17 +107,7 @@ def ridge_law(eta: Sequence[float], ridge_MHz: Sequence[float], *,
     if np.any(np.diff(nodes2) <= 0):
         raise ValueError("ridge_law needs distinct drive values")
 
-    if shape_fn is None:
-        A = _hat_matrix(x ** 2, nodes2)
-    else:
-        u = np.linspace(-1.0, 1.0, N_PULSE_QUAD)
-        w = probe_weight(shape_fn, weighting, u)
-        f = np.clip(np.asarray(shape_fn(u), dtype=float), 0.0, None)
-        tw = np.full(u.size, u[1] - u[0])
-        tw[[0, -1]] *= 0.5                                    # trapezoid weights
-        A = np.empty((x.size, nodes.size - 1))
-        for i, xi in enumerate(x):
-            A[i] = (tw * w) @ _hat_matrix(xi ** 2 * f, nodes2)
+    A = _hat_matrix(x ** 2, nodes2)
     # unknowns: delta at nodes[1:], then delta0
     A = np.hstack([A, np.ones((x.size, 1))])
     n = nodes.size - 1
@@ -214,8 +151,7 @@ def ridge_law(eta: Sequence[float], ridge_MHz: Sequence[float], *,
             "delta_MHz": [0.0] + [float(v) for v in sol[:n]],
             "delta0": float(sol[n]),
             "resid_MHz": float(np.sqrt(np.mean(res ** 2))),
-            "lam": float(lam), "noise_MHz": float(noise_MHz), "n_used": int(x.size),
-            "shaped": shape_fn is not None, "weighting": str(weighting)}
+            "lam": float(lam), "noise_MHz": float(noise_MHz), "n_used": int(x.size)}
 
 
 def shift_MHz(law: Dict[str, Any], a) -> np.ndarray:
@@ -327,34 +263,21 @@ def track_ridge(chevrons: Sequence[Dict[str, Any]], *, n_seed: int = 3,
     return ridge, wts, status
 
 
-def probe_shape_fn(config: Dict[str, Any]) -> Callable:
-    """``f(u) = |eta(u)|^2 / eta_peak^2`` for this config's envelope (the shaped probe
-    plays the gate's own shape; see :func:`tune_up.probe_moments`)."""
-    from snail_solver.tune_up import _shape_envelope, shape_config
-    shape, shape_kw = shape_config(config)
-    env = _shape_envelope(shape, shape_kw)
-
-    def f(u):
-        return np.abs(np.asarray(env.value_at(np.asarray(u, dtype=float) + 1.0, np),
-                                 dtype=complex)) ** 2
-    return f
-
-
 def law_from_table(table: Dict[str, Any], config: Dict[str, Any], target_eta: float,
-                   *, probe_shape: str = "gate", moment_weighting: str = "rabi",
-                   noise_MHz: Optional[float] = None, t_g_ns: Optional[float] = None,
-                   mode: str = "direct", **quality_kw) -> Dict[str, Any]:
-    """:func:`ridge_law` for a Rabi table, live or stored, plus the chirp verdict.
+                   *, noise_MHz: Optional[float] = None, t_g_ns: Optional[float] = None,
+                   **quality_kw) -> Dict[str, Any]:
+    """The pointwise shift the chirp follows, read off a Rabi table (live or stored).
 
     The ridge is re-derived from the chevrons and continued through rows the
-    whole-row gate rejected (:func:`track_ridge`): a stored ``delta_MHz`` is post-hold. Adds ``railed`` (some row's centre sits on its scan
-    edge -- not a measurement, so no chirp can be built), ``excursion_MHz`` (the law's
-    swing at `target_eta`) and ``excursion_frac_linewidth`` (against ``1/(2 t_g)``,
-    the same discriminator ``tune_up`` uses for a genuinely chirp-free column).
-    `mode` is ``direct`` or ``deconvolve`` (module docstring). `quality_kw` goes to
-    ``tune_up.chevron_quality`` (``contrast_min``, ...).
+    whole-row gate rejected (:func:`track_ridge`; a stored ``delta_MHz`` may be
+    post-hold), smoothed at its own noise (:func:`ridge_law`), and its drive-dependent
+    part divided by the gate probe's ``M2``. Adds ``railed`` (some row's centre sits
+    on its scan edge -- not a measurement, so no chirp can be built),
+    ``excursion_MHz`` (the swing at `target_eta`) and ``excursion_frac_linewidth``
+    (against ``1/(2 t_g)``, the discriminator for a genuinely chirp-free column).
+    `quality_kw` goes to ``tune_up.chevron_quality`` (``contrast_min``, ...).
     """
-    from snail_solver.tune_up import nominal_t_g
+    from snail_solver.tune_up import nominal_t_g, probe_moments
 
     chev = table.get("chevrons") or []
     if not chev:
@@ -365,25 +288,11 @@ def law_from_table(table: Dict[str, Any], config: Dict[str, Any], target_eta: fl
     n_off = np.asarray([len(c["offsets_GHz"]) for c in chev], dtype=float)
     step = spans / np.maximum(n_off - 1.0, 1.0)
     railed = np.isfinite(ridge) & (np.abs(np.abs(ridge) - spans / 2.0) <= step)
-    shaped = str(probe_shape) != "constant"
-    wq = np.where(wts > 0, wts, np.nan)
-    if str(mode) == "deconvolve":
-        law = ridge_law(eta, ridge, weights=wq,
-                        shape_fn=probe_shape_fn(config) if shaped else None,
-                        weighting=moment_weighting, noise_MHz=noise_MHz)
-        law["M2"] = None
-    elif str(mode) == "direct":
-        law = ridge_law(eta, ridge, weights=wq, shape_fn=None, noise_MHz=noise_MHz)
-        m2 = 1.0
-        if shaped:
-            from snail_solver.tune_up import probe_moments
-            m2 = float(probe_moments(config, moment_weighting)[0])
-        law["delta_MHz"] = [float(v) / m2 for v in law["delta_MHz"]]
-        law["M2"] = m2
-        law["shaped"] = shaped
-    else:
-        raise ValueError(f"mode={mode!r}: expected 'direct' or 'deconvolve'")
-    law["mode"] = str(mode)
+    law = ridge_law(eta, ridge, weights=np.where(wts > 0, wts, np.nan),
+                    noise_MHz=noise_MHz)
+    m2 = float(probe_moments(config)[0])
+    law["delta_MHz"] = [float(v) / m2 for v in law["delta_MHz"]]
+    law["M2"] = m2
     t_g = float(t_g_ns or table.get("t_g_ref_ns") or nominal_t_g(config, target_eta))
     exc = float(abs(shift_MHz(law, float(target_eta))))
     law.update({"railed": bool(railed.any()), "n_railed": int(railed.sum()),

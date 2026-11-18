@@ -1,9 +1,8 @@
-"""The Stark law read off the measured ridge (snail_solver.ridge_chirp).
+"""The chirp read off the measured Rabi ridge (snail_solver.ridge_chirp).
 
-A shaped probe reports the envelope average of the instantaneous shift. For an even
-polynomial that average is the M2/M4 moment rule, so the ridge law must reproduce the
-moment-deconvolved k2/k4 -- and, unlike them, follow a ridge no low-order polynomial
-fits.
+The ridge is smoothed only down to its own noise, keeps whatever shape it was
+measured with (a crossing's steep section included), and its drive-dependent part is
+divided by the gate probe's M2.
 """
 import unittest
 
@@ -20,64 +19,47 @@ def _cfg():
 
 class TestRidgeLaw(unittest.TestCase):
 
-    def test_a_shaped_polynomial_ridge_deconvolves_to_the_moment_rule(self):
-        from snail_solver.ridge_chirp import probe_shape_fn, ridge_law, shift_MHz
-        from snail_solver.tune_up import probe_moments
-        cfg = _cfg()
-        M2, M4 = probe_moments(cfg, "rabi")
-        eta = np.linspace(0.26, 1.3, 41)
-        k2, k4, d0 = -2.7, 3.65, 0.4
-        R = d0 + k2 * M2 * eta ** 2 + k4 * M4 * eta ** 4
-        law = ridge_law(eta, R, shape_fn=probe_shape_fn(cfg), weighting="rabi")
-        # Only the SHAPE reaches the pulse: a uniform offset trades against delta0
-        # (the pulse barely dwells where |eta| < 0.26), and the chirp's constant
-        # term is pinned into the carrier, which step 3 re-measures anyway.
-        x = np.array([0.6, 0.9, 1.1, 1.3])
-        true = k2 * x ** 2 + k4 * x ** 4
-        got = shift_MHz(law, x)
-        # The top node is set by the last few rows alone: ~1.6% there is the
-        # inversion's real edge error, not noise.
-        np.testing.assert_allclose(got - got[0], true - true[0], atol=0.03, rtol=0.02)
-        self.assertLessEqual(law["resid_MHz"], law["noise_MHz"])
-
-    def test_a_constant_probe_ridge_is_already_pointwise(self):
+    def test_a_clean_ridge_is_reproduced_pointwise(self):
         from snail_solver.ridge_chirp import ridge_law, shift_MHz
         eta = np.linspace(0.2, 1.2, 21)
         R = 0.1 - 1.5 * eta ** 2
-        law = ridge_law(eta, R, shape_fn=None, lam=1e-6)
+        law = ridge_law(eta, R, lam=1e-6)
         np.testing.assert_allclose(shift_MHz(law, eta), -1.5 * eta ** 2, atol=1e-3)
+        self.assertAlmostEqual(law["delta0"], 0.1, places=3)
 
     def test_a_steep_section_is_followed_not_refused(self):
         """The +60 MHz shape: flat, a fast rise of ~2 MHz, flat again."""
-        from snail_solver.ridge_chirp import probe_shape_fn, ridge_law, shift_MHz
-        cfg = _cfg()
+        from snail_solver.ridge_chirp import ridge_law, shift_MHz
         eta = np.linspace(0.26, 1.3, 41)
-        inst = lambda x: -0.3 * x ** 2 + 2.0 / (1.0 + np.exp(-(x - 1.07) / 0.01))
-        from snail_solver.ridge_chirp import probe_weight
-        u = np.linspace(-1, 1, 2001)
-        f = probe_shape_fn(cfg)(u)
-        w = probe_weight(probe_shape_fn(cfg), "rabi", u)
-        R = np.array([np.trapz(w * inst(e * np.sqrt(f)), u) for e in eta])
-        law = ridge_law(eta, R, shape_fn=probe_shape_fn(cfg))
+        R = -0.3 * eta ** 2 + 2.0 / (1.0 + np.exp(-(eta - 1.07) / 0.01))
+        law = ridge_law(eta, R)
         lo, hi = shift_MHz(law, [0.9, 1.25])
         self.assertLess(lo, 0.0)
-        self.assertGreater(hi, 1.0)          # the step is in the law
+        self.assertGreater(hi, 1.0)          # the step is in the chirp
+        self.assertLessEqual(law["resid_MHz"], law["noise_MHz"])
 
 
-class TestDirectMode(unittest.TestCase):
-    """The ridge as the law, divided by M2: exact on |eta|^2, ~M4/M2 on |eta|^4."""
+class TestTheGateProbeIsMadePointwise(unittest.TestCase):
+    """The ridge divided by M2: exact on |eta|^2, ~M4/M2 on |eta|^4."""
 
-    def test_direct_mode_bias_is_the_moment_ratio(self):
+    def test_the_bias_is_the_moment_ratio(self):
         from snail_solver.ridge_chirp import ridge_law, shift_MHz
         from snail_solver.tune_up import probe_moments
-        M2, M4 = probe_moments(_cfg(), "rabi")
+        M2, M4 = probe_moments(_cfg())
         eta = np.linspace(0.26, 1.3, 41)
         for k2, k4 in ((-2.0, 0.0), (0.0, 1.0)):
             R = k2 * M2 * eta ** 2 + k4 * M4 * eta ** 4
-            law = ridge_law(eta, R, shape_fn=None, lam=1e-6)
+            law = ridge_law(eta, R, lam=1e-6)
             got = shift_MHz(law, 1.2) / M2
             want = k2 * 1.2 ** 2 + k4 * (M4 / M2) * 1.2 ** 4
             self.assertAlmostEqual(got, want, delta=0.02)
+
+    def test_law_from_table_divides_by_the_configured_m2(self):
+        from snail_solver.ridge_chirp import law_from_table
+        from snail_solver.tune_up import probe_moments
+        cen = list(-0.1 * np.arange(12))
+        law = law_from_table(TestLawFromTable()._table(cen), _cfg(), 0.85)
+        self.assertAlmostEqual(law["M2"], float(probe_moments(_cfg())[0]), places=12)
 
 
 class TestLawFromTable(unittest.TestCase):

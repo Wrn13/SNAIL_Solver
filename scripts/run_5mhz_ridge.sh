@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The eta = 1.3 5 MHz curve again, with the chirp built from the MEASURED RIDGE
-# (--chirp-source ridge) instead of the k2/k4 truncation -- WITHOUT re-measuring.
+# (the measured ridge) -- WITHOUT re-measuring.
 #
 #   scripts/run_5mhz_ridge.sh
 #
@@ -40,14 +40,14 @@ TAG=${TAG:-full}
 EXTRA=${EXTRA:-}
 REPLAY="$OUT/passC_subharmleak,$OUT/passA_nodrag"
 
-COMMON=(--device "$DEVICE" --branch above --probe-shape gate
+COMMON=(--device "$DEVICE" --branch above
         --coupler-levels "$LEVELS" --amp-points "$AMP"
         --wp-points 15 --tg-points 9
         --chirp-max-passes 200 --max-drag-iters 12
         --t1-us 50 --t2-us 50
-        --chirp-free-fallback --drag-decouple-fallback
+        --drag-decouple-fallback
         --keep-origin --target-eta "$ETA"
-        --chirp-source ridge --replay-rabi "$REPLAY"
+        --replay-rabi "$REPLAY"
         --column-workers "$WORKERS" --jobs "$JOBS")
 
 run_pass() {                                   # run_pass DIR TAG FLAGS...

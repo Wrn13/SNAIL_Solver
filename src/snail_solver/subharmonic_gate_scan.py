@@ -22,14 +22,13 @@ so A's subharmonic and a direct drive on B collide at once. ``branch="above"``
 (``g/|det| -> inf``, and the detuning is inside the pulse bandwidth ``1/t_g``), so the
 default grid drops it (``--keep-origin`` keeps it). A column carrying a
 non-perturbative channel is still calibrated -- the audit is a prediction, the pulse is
-the measurement -- and flagged ``audit_nonperturbative``; ``--refuse-nonperturbative``
-restores the old refusal.
+the measurement -- and flagged ``audit_nonperturbative``.
 
 The eta scan
 ------------
 ``--amp-points`` over ``[eta_lo, eta_hi] * target_eta`` is the **Rabi amplitude scan that
-determines the chirp** (``tune_up`` steps 1-2: measure ``k2, k4``, project to Legendre
-coefficients). It is a calibration input, NOT an output axis: each column reports ONE
+determines the chirp** (``tune_up`` steps 1-2: measure the ridge, project its law to
+Legendre coefficients). It is a calibration input, NOT an output axis: each column reports ONE
 fidelity at its operating point. eta 0.5 -> 2.5 in 0.05 steps is::
 
     --target-eta 2.5 --eta-lo 0.2 --eta-hi 1.0 --amp-points 41
@@ -299,25 +298,20 @@ def _stale_chirp_free(got: Dict[str, Any], max_frac: float) -> bool:
     Not a `_column_expect` key, because every expect key must be PRESENT in the cached
     record, so adding one would invalidate every cached column. The threshold can only
     turn a ``no_measurable_shift`` fallback into a failure, and that can be re-checked
-    from the stored law. Other chirp-free reasons (``stark_crossing``,
-    ``chirp_not_converged``) have no trustworthy law at eta* and are never stale; a row
-    with no reason predates them and can only be ``no_measurable_shift``. A railed ridge
-    stores no k2/k4, so its excursion is unknown and it is always stale.
+    from the ridge law's stored swing. Other chirp-free reasons have no trustworthy law
+    at eta* and are never stale; a row with no reason predates them and can only be
+    ``no_measurable_shift``. A row without a stored swing is always stale.
     """
     op = got.get("operating_point") or {}
     if not op.get("chirp_free"):
         return False
     if (op.get("chirp_free_reason") or "no_measurable_shift") != "no_measurable_shift":
         return False
-    ch = got.get("chirp") or {}
-    k2, k4 = ch.get("k2"), ch.get("k4")
+    exc = (got.get("chirp") or {}).get("excursion_MHz")
     t_g = op.get("t_g_ns")
-    eta = got.get("target_eta")
-    if k2 is None or k4 is None or not t_g or eta is None:
+    if exc is None or not t_g:
         return True
-    eta = float(eta)
-    exc = abs(float(k2) * eta ** 2 + float(k4) * eta ** 4)
-    return exc / (1e3 / (2.0 * float(t_g))) > float(max_frac)
+    return abs(float(exc)) / (1e3 / (2.0 * float(t_g))) > float(max_frac)
 
 
 def _column_expect(col: Dict[str, Any], settings: Dict[str, Any]) -> Dict[str, Any]:
@@ -340,8 +334,9 @@ def _column_expect(col: Dict[str, Any], settings: Dict[str, Any]) -> Dict[str, A
             "max_ratio": float(settings["max_ratio"]),
             "contrast_min": float(settings["contrast_min"]),
             "leak_max": settings.get("leak_max"),
-            "probe_shape": str(settings["probe_shape"]),
-            "moment_weighting": str(settings["moment_weighting"]),
+            # Constants (the only probe and weighting), keyed with the physics.
+            "probe_shape": "gate",
+            "moment_weighting": "rabi",
             "envelope_m": int(settings["envelope_m"]),
             # Not refinements but different MEASUREMENTS of the same column: one
             # shared offset axis instead of adaptive spans, and which rows may
@@ -372,9 +367,8 @@ def _column_expect(col: Dict[str, Any], settings: Dict[str, Any]) -> Dict[str, A
             # Present only when not the default, so every ranked cache still keys.
             **({"drag_set": str(settings["drag_set"])}
                if settings.get("drag_set", "ranked") != "ranked" else {}),
-            # A different law, so a different chirp; absent for the default.
-            **({"chirp_source": str(settings["chirp_source"])}
-               if settings.get("chirp_source", "law") != "law" else {}),
+            # Constant (the only chirp source), keyed with the physics.
+            "chirp_source": "ridge",
             **({"residual_cap": float(settings["residual_cap_linewidths"])}
                if settings.get("residual_cap_linewidths") is not None else {})}
 
@@ -456,12 +450,12 @@ def _fail(row: Dict[str, Any], t0: float, kind: str, stage: str,
 def solve_column(config: Dict[str, Any], col: Dict[str, Any],
                  settings: Dict[str, Any], *,
                  solver: Optional[Dict[str, Any]] = None,
-                 jobs: int = 0, force: bool = False,
+                 jobs: int = 0,
                  rabi_table: Optional[Dict[str, Any]] = None,
                  logger: Optional[logging.Logger] = None) -> Dict[str, Any]:
     """Calibrate and score ONE column. Returns the row (with its ``run_doc``).
 
-    `rabi_table` replays a STORED step 1 (``chirp_source="ridge"`` only): steps 2-4
+    `rabi_table` replays a STORED step 1: steps 2-4
     are redone from the chevrons already measured, at a fraction of the cost.
 
     1. move ``w_b`` so the pump is ``w_p`` (``config_at_wp``, which also strips any
@@ -496,10 +490,8 @@ def solve_column(config: Dict[str, Any], col: Dict[str, Any],
     if audit["blocking"]:
         why = "; ".join(f"{b['name']} g={b['g_MHz']:.3f} MHz "
                         f"det={b['detuning_MHz']:.3f} MHz" for b in audit["blocking"])
-        # The audit is a PREDICTION; the gate is calibrated anyway unless asked not to,
-        # so the curve shows what the pulse achieves there rather than a hole.
-        if settings.get("refuse_nonperturbative") and not force:
-            return _fail(row, t0, "NonPerturbativeChannel", "audit", why)
+        # The audit is a PREDICTION; the gate is calibrated anyway, so the curve
+        # shows what the pulse achieves there rather than a hole.
         row["audit_nonperturbative"] = True
         log.info(f"  audit: non-perturbative channel(s), calibrating anyway: {why}")
 
@@ -513,15 +505,12 @@ def solve_column(config: Dict[str, Any], col: Dict[str, Any],
             amp_points=settings["amp_points"],
             wp_points=settings["wp_points"], wp_span_MHz=settings["wp_span_MHz"],
             span_linewidths=settings["span_linewidths"], n_time=settings["n_time"],
-            window_tg=settings["window_tg"], tg_points=settings["tg_points"],
+            tg_points=settings["tg_points"],
             tg_lo=settings["tg_lo"], tg_hi=settings["tg_hi"],
             chirp_degree=settings["chirp_degree"],
             max_drag_iters=settings["max_drag_iters"],
             chirp_max_passes=settings.get("chirp_max_passes", 12),
             contrast_min=settings["contrast_min"],
-            quartic_warn=settings["quartic_warn"],
-            zero_chirp_frac=float(settings.get("zero_chirp_frac", 0.0)),
-            chirp_free_fallback=bool(settings.get("chirp_free_fallback", False)),
             chirp_free_max_frac=float(settings.get("chirp_free_max_frac", 0.10)),
             max_span_growths=int(settings.get("max_span_growths", 3)),
             max_wp_points=int(settings.get("max_wp_points", 121)),
@@ -530,9 +519,6 @@ def solve_column(config: Dict[str, Any], col: Dict[str, Any],
             couple_drag=bool(settings.get("couple_drag", True)),
             drag_decouple_fallback=bool(
                 settings.get("drag_decouple_fallback", False)),
-            probe_shape=settings["probe_shape"],
-            moment_weighting=settings["moment_weighting"],
-            chirp_source=str(settings.get("chirp_source", "law")),
             ridge_noise_MHz=settings.get("ridge_noise_MHz"),
             rabi_table=rabi_table,
             # A chirp can sweep a beat the unchirped audit cleared into the skip
@@ -597,16 +583,15 @@ def solve_column(config: Dict[str, Any], col: Dict[str, Any],
     flat = score_gate(scfg, rec, [], solver=solver, drag_channels=None)
 
     stages = out["stages"]
-    fit = (stages.get("rabi") or {}).get("fit") or {}
+    law = stages.get("ridge_law") or {}
     chirp_stage = stages.get("chirp") or {}
     scored = ("F_avg", "leakage", "transfer", "t_g_ns", "n_drag_channels")
     row.update({
         "ok": True, "error": None, "seconds": time.perf_counter() - t0,
         "operating_point": rec,
         "chirp": {"coeffs_GHz": chirp,
-                  "k2": fit.get("k2"), "k4": fit.get("k4"), "r2": fit.get("r2"),
-                  "resid_MHz": fit.get("resid_MHz"),
-                  "quartic_fraction": chirp_stage.get("quartic_fraction"),
+                  "source": "ridge", "resid_MHz": law.get("resid_MHz"),
+                  "excursion_MHz": law.get("excursion_MHz"),
                   "drag_correction_ratio": chirp_stage.get("drag_correction_ratio"),
                   "min_abs_detuning_GHz": chirp_stage.get("min_abs_detuning_GHz")},
         # t_g_ns / n_drag_channels: each trace's length, and whether it kept its DRAG.
@@ -715,7 +700,7 @@ def _column_worker(payload: Dict[str, Any]) -> Dict[str, Any]:
                         f"{payload['rabi_table_path']}")
     row = solve_column(payload["config"], col, settings,
                        solver=payload["solver"], jobs=payload["jobs"],
-                       force=payload["force"], rabi_table=table, logger=logger)
+                       rabi_table=table, logger=logger)
     if table is not None:
         row["rabi_replayed_from"] = payload["rabi_table_path"]
     row.update(payload["expect"])
@@ -755,8 +740,7 @@ def run_wp_scan(config: Dict[str, Any], offsets_GHz: Sequence[float],
                 eta_lo: float = 0.2, eta_hi: float = 1.0, amp_points: int = 41,
                 max_drag_channels: int = 3, min_ratio: float = 0.02,
                 max_ratio: float = 0.3, drag_retries: int = 2,
-                drag_set: str = "ranked", refuse_nonperturbative: bool = False,
-                chirp_source: str = "law",
+                drag_set: str = "ranked",
                 residual_cap_linewidths: Optional[float] = None,
                 replay_rabi_dirs: Sequence[str] = (),
                 column_workers: int = 1,
@@ -764,26 +748,23 @@ def run_wp_scan(config: Dict[str, Any], offsets_GHz: Sequence[float],
                 decoh_prefactor: float = 1.0,
                 wp_points: int = 25, wp_span_MHz: Optional[float] = None,
                 span_linewidths: float = 4.0, n_time: int = 161,
-                window_tg: float = 2.0, tg_points: int = 13,
+                tg_points: int = 13,
                 tg_lo: float = 0.7, tg_hi: float = 1.3,
                 chirp_degree: int = 8, max_drag_iters: int = 4,
                 chirp_max_passes: int = 12,
-                contrast_min: float = 0.35, quartic_warn: float = 0.25,
+                contrast_min: float = 0.35,
                 leak_max: Optional[float] = None,
-                zero_chirp_frac: float = 0.0,
-                chirp_free_fallback: bool = False,
                 chirp_free_max_frac: float = 0.10,
                 max_span_growths: int = 3, max_wp_points: int = 121,
                 span_growth: str = "railed", max_compound_growths: int = 1,
                 couple_drag: bool = True,
                 drag_decouple_fallback: bool = False,
-                probe_shape: str = "constant", moment_weighting: str = "rabi",
                 drop_origin: bool = True, column_figures: bool = True,
                 ridge_grid: bool = False,
                 shard: int = 0, n_shards: int = 1,
                 envelope_m: Optional[int] = None,
                 outdir: Optional[str] = None, sweep_path: Optional[str] = None,
-                overwrite: bool = False, force: bool = False,
+                overwrite: bool = False,
                 jobs: int = 0, solver: Optional[Dict[str, Any]] = None,
                 stop_on_error: bool = False,
                 logger: Optional[logging.Logger] = None) -> Dict[str, Any]:
@@ -827,13 +808,11 @@ def run_wp_scan(config: Dict[str, Any], offsets_GHz: Sequence[float],
         "wp_span_MHz": _opt_float(wp_span_MHz),
         "ridge_grid": bool(ridge_grid),
         "span_linewidths": float(span_linewidths), "n_time": int(n_time),
-        "window_tg": float(window_tg), "tg_points": int(tg_points),
+        "tg_points": int(tg_points),
         "tg_lo": float(tg_lo), "tg_hi": float(tg_hi),
         "chirp_degree": int(chirp_degree), "max_drag_iters": int(max_drag_iters),
         "chirp_max_passes": int(chirp_max_passes),
-        "contrast_min": float(contrast_min), "quartic_warn": float(quartic_warn),
-        "zero_chirp_frac": float(zero_chirp_frac),
-        "chirp_free_fallback": bool(chirp_free_fallback),
+        "contrast_min": float(contrast_min),
         "chirp_free_max_frac": float(chirp_free_max_frac),
         "max_span_growths": int(max_span_growths),
         "max_wp_points": int(max_wp_points),
@@ -841,12 +820,10 @@ def run_wp_scan(config: Dict[str, Any], offsets_GHz: Sequence[float],
         "max_compound_growths": int(max_compound_growths),
         "couple_drag": bool(couple_drag),
         "drag_decouple_fallback": bool(drag_decouple_fallback),
-        # The shaped ("gate") probe is what makes strong drive measurable: a flat pump
-        # at |eta| = 1.2 leaks 0.245 and destroys the chevron, the shaped one 4e-3.
-        "probe_shape": str(probe_shape),
-        "moment_weighting": str(moment_weighting),
-        # A constant-probe row leaks far more than the gate at strong drive, and
-        # tune_up's default only rejects past 35%: tighten this past the leakage knee.
+        "probe_shape": "gate",            # labels: the only probe and weighting
+        "moment_weighting": "rabi",
+        # tune_up's default only rejects rows past 35% leakage: tighten this past the
+        # leakage knee.
         "leak_max": _opt_float(leak_max),
         "map_kw": ({} if leak_max is None else {"leak_max": float(leak_max)}),
         "drop_origin": bool(drop_origin), "envelope": base["envelope"],
@@ -854,8 +831,7 @@ def run_wp_scan(config: Dict[str, Any], offsets_GHz: Sequence[float],
         "shard": int(shard), "n_shards": int(n_shards),
         "drag_retries": int(drag_retries),
         "drag_set": str(drag_set),
-        "refuse_nonperturbative": bool(refuse_nonperturbative),
-        "chirp_source": str(chirp_source),
+        "chirp_source": "ridge",          # a label; there is no other source
         "residual_cap_linewidths": _opt_float(residual_cap_linewidths),
         "t1_us": _opt_float(t1_us),
         "t2_us": _opt_float(t2_us),
@@ -924,8 +900,6 @@ def run_wp_scan(config: Dict[str, Any], offsets_GHz: Sequence[float],
                 return cand
         return None
 
-    if replay_rabi_dirs and str(chirp_source) != "ridge":
-        raise ValueError("--replay-rabi needs --chirp-source ridge")
 
     if int(column_workers) > 1 and len(cols) > 1:
         from snail_solver.subharmonic_convergence import _run_pool
@@ -942,7 +916,7 @@ def run_wp_scan(config: Dict[str, Any], offsets_GHz: Sequence[float],
                 continue
             payloads.append({"config": base, "col": col,
                              "settings": _settings_for(col, settings, base),
-                             "solver": solver, "jobs": jobs, "force": force,
+                             "solver": solver, "jobs": jobs,
                              "expect": expect, "cache_path": path,
                              "rabi_table_path": _replay(tag),
                              "log_path": (os.path.join(cache_dir, f"col_{tag}.log")
@@ -990,7 +964,7 @@ def run_wp_scan(config: Dict[str, Any], offsets_GHz: Sequence[float],
             _tbl = load_npz_rabi(_rp)
             log.info(f"  replaying the stored Rabi table {_rp}")
         row = solve_column(base, col, _settings_for(col, settings, base), solver=solver,
-                           jobs=jobs, force=force, rabi_table=_tbl, logger=log)
+                           jobs=jobs, rabi_table=_tbl, logger=log)
         if _rp:
             row["rabi_replayed_from"] = _rp
         row.update(expect)
@@ -1036,10 +1010,6 @@ def column_figure_title(row_or_doc: Dict[str, Any], tag: str) -> str:
     eta = d.get("target_eta", op.get("target_eta"))
     if eta is not None:
         bits.append(f"target_eta={float(eta):g}")
-    probe = ((d.get("stages") or {}).get("rabi") or {}).get("fit") or {}
-    if probe.get("probe_shape"):
-        w = probe.get("moment_weighting")
-        bits.append(f"probe={probe['probe_shape']}" + (f"/{w}" if w else ""))
     return f"{tag}  ({', '.join(bits)})" if bits else tag
 
 
@@ -1444,8 +1414,6 @@ def plot_wp_scan(doc: Dict[str, Any], out: str = "figs/wp_scan.png") -> str:
 # ===========================================================================
 def main() -> None:
     """CLI entry point."""
-    from snail_solver.stark_chirp import MOMENT_WEIGHTINGS
-
     ap = argparse.ArgumentParser(
         prog="python -m snail_solver.subharmonic_gate_scan", description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1508,24 +1476,12 @@ def main() -> None:
                     help="g/|det| at or above which a channel is left UNCORRECTED "
                          "(its quadrature would make the chirp<->DRAG fixed point "
                          "diverge). Reported in the audit [0.3]")
-    ap.add_argument("--force", action="store_true",
-                    help="no-op unless --refuse-nonperturbative: every column is "
-                         "calibrated by default. Kept so older drivers still parse")
-    ap.add_argument("--refuse-nonperturbative", action="store_true",
-                    help="record a column carrying a non-perturbative channel as a "
-                         "NonPerturbativeChannel failure instead of calibrating it "
-                         "(the pre-2026-09-30 default)")
-    ap.add_argument("--chirp-source", choices=("law", "ridge"), default="law",
-                    help="law: chirp from the fitted k2|eta|^2 + k4|eta|^4. ridge: "
-                         "chirp from the measured ridge itself (ridge_chirp), which "
-                         "follows an avoided crossing and needs no converged series "
-                         "[law]")
     ap.add_argument("--residual-cap", type=float, default=None, metavar="LW",
                     help="clamp step 3's constant carrier correction to LW "
                          "linewidths 1/(2 t_g), so a weak peak far from the measured "
                          "ridge cannot drag the whole chirp off it [no cap]")
     ap.add_argument("--replay-rabi", default=None, metavar="DIR[,DIR...]",
-                    help="with --chirp-source ridge: reuse each column's stored "
+                    help="reuse each column's stored "
                          "columns/col_<tag>_rabi.npz from the first DIR that has it "
                          "and redo only steps 2-4; a column with none is measured")
     ap.add_argument("--drag-set", choices=DRAG_SETS, default="ranked",
@@ -1540,7 +1496,6 @@ def main() -> None:
     ap.add_argument("--wp-span-MHz", type=float, default=None)
     ap.add_argument("--span-linewidths", type=float, default=4.0)
     ap.add_argument("--n-time", type=int, default=161)
-    ap.add_argument("--window-tg", type=float, default=2.0)
     ap.add_argument("--tg-points", type=int, default=13)
     ap.add_argument("--tg-lo", type=float, default=0.7)
     ap.add_argument("--tg-hi", type=float, default=1.3)
@@ -1555,23 +1510,9 @@ def main() -> None:
                     help="drop Rabi rows whose chevron contrast falls below this [0.35]")
     ap.add_argument("--leak-max", type=float, default=None,
                     help="drop Rabi rows leaking more than this. tune_up's default "
-                         "0.35 is far too permissive for the shift-curve fit: a row "
-                         "leaking 25%% is not measuring the Stark shift. Past the "
-                         "leakage knee (|eta| ~ 0.85 on 4Gate4.5SNAIL) use ~0.05 and "
-                         "watch extrapolation_ratio and quartic_fraction")
-    ap.add_argument("--probe-shape", choices=("constant", "gate"), default="constant",
-                    help="step 1's probe per column. 'gate' plays the configured "
-                         "envelope at each PEAK |eta| instead of a flat pump: ~50x "
-                         "less leakage and no extrapolation, at the cost of a moment "
-                         "deconvolution. Needed for target_eta > 1")
-    ap.add_argument("--moment-weighting", choices=MOMENT_WEIGHTINGS,
-                    default="rabi",
-                    help="deconvolution convention for --probe-shape gate; a 2x lever "
-                         "on k2. 'rabi' [default] is the derived one; re-pin it with "
-                         "'tune_up --cross-check-moments' at weak drive")
-    ap.add_argument("--quartic-warn", type=float, default=0.25,
-                    help="warn when the quartic term is this fraction of the quadratic "
-                         "[0.25]; the guard that matters when the fit extrapolates")
+                         "0.35 is far too permissive: a row leaking 25%% is not "
+                         "measuring the Stark shift. Past the leakage knee "
+                         "(|eta| ~ 0.85 on 4Gate4.5SNAIL) use ~0.05")
     ap.add_argument("--jobs", type=int, default=0, help="0 = all cores")
     ap.add_argument("--column-workers", type=int, default=1,
                     help="solve this many COLUMNS at once, each with --jobs inside "
@@ -1604,17 +1545,10 @@ def main() -> None:
     ap.add_argument("--no-column-figures", action="store_true",
                     help="do not store each column's chevron/ridge figures in the "
                          "scan file")
-    ap.add_argument("--chirp-free-fallback", action="store_true",
-                    help="when the shift law cannot be fitted, calibrate a CHIRP-FREE "
-                         "gate (delta0 sets the carrier) instead of discarding the "
-                         "column. Excluding these near-zero-shift columns biases what "
-                         "chirping appears to buy. GATED on --chirp-free-max-frac.")
     ap.add_argument("--chirp-free-max-frac", type=float, default=0.10,
                     help="largest chirp excursion, as a fraction of the resonance "
-                         "half-width 1/(2 t_g), that --chirp-free-fallback may treat "
-                         "as no chirp. Below 10%% the fit residual exceeds the "
-                         "excursion (no signal); above 20%% the law is real. Columns "
-                         "above the threshold RAISE so the measurement gets fixed.")
+                         "half-width 1/(2 t_g), below which the ridge law counts as "
+                         "no chirp (an honest 1.00x) [0.10]")
     ap.add_argument("--span-growth", choices=("railed", "both", "off"),
                     default="railed",
                     help="WHICH Rabi rows may re-measure on a wider pump-offset "
@@ -1633,14 +1567,6 @@ def main() -> None:
     ap.add_argument("--max-wp-points", type=int, default=121,
                     help="ceiling on the grown offset count per Rabi row (each "
                          "offset is a solve).")
-    ap.add_argument("--zero-chirp-frac", type=float, default=0.0,
-                    help="when the shift-law fit fails r2 BUT the chirp would sweep "
-                         "less than this fraction of the resonance half-width "
-                         "1/(2 t_g), proceed with ZERO chirp (the shift is absorbed "
-                         "into delta0) instead of discarding the column. r2 is "
-                         "relative, so a near-zero shift fails it even with pristine "
-                         "chevrons. Keep it small (0.15 is generous). 0 means "
-                         "DEFAULT TO --chirp-free-max-frac, not disabled.")
     ap.add_argument("--drag-decouple-fallback", action="store_true",
                     help="when the coupled chirp<->DRAG fixed point DIVERGES at a "
                          "column, fall back to decoupled DRAG there instead of losing "
@@ -1717,7 +1643,7 @@ def main() -> None:
     config = load_device(device_path)
     offsets = parse_offsets(args.offsets)
 
-    # fit_shift_curve needs >= 4 usable rows, and rows are DROPPED (contrast/leakage)
+    # The ridge law needs >= 4 usable rows, and rows are DROPPED (contrast/leakage)
     # at the high drive this scan targets: refuse now, not after every Rabi table.
     if args.amp_points < 4:
         ap.error(f"--amp-points {args.amp_points} cannot fit a shift curve: it needs "
@@ -1786,18 +1712,14 @@ def main() -> None:
         eta_lo=args.eta_lo, eta_hi=args.eta_hi, amp_points=args.amp_points,
         max_drag_channels=args.max_drag_channels, min_ratio=args.min_ratio,
         max_ratio=args.max_ratio, drag_retries=args.drag_retries,
-        drag_set=args.drag_set, refuse_nonperturbative=args.refuse_nonperturbative,
-        chirp_source=args.chirp_source,
+        drag_set=args.drag_set,
         residual_cap_linewidths=args.residual_cap,
         replay_rabi_dirs=tuple(d for d in (args.replay_rabi or "").split(",") if d),
-        contrast_min=args.contrast_min, quartic_warn=args.quartic_warn,
-        leak_max=args.leak_max, probe_shape=args.probe_shape,
-        moment_weighting=args.moment_weighting,
+        contrast_min=args.contrast_min,
+        leak_max=args.leak_max,
         column_figures=not args.no_column_figures,
         ridge_grid=args.ridge_grid,
         shard=shard, n_shards=n_shards, envelope_m=args.envelope_m,
-        zero_chirp_frac=args.zero_chirp_frac,
-        chirp_free_fallback=args.chirp_free_fallback,
         chirp_free_max_frac=args.chirp_free_max_frac,
         max_span_growths=args.max_span_growths,
         max_wp_points=args.max_wp_points,
@@ -1810,13 +1732,13 @@ def main() -> None:
         decoh_prefactor=args.decoh_prefactor,
         wp_points=args.wp_points, wp_span_MHz=args.wp_span_MHz,
         span_linewidths=args.span_linewidths, n_time=args.n_time,
-        window_tg=args.window_tg, tg_points=args.tg_points,
+        tg_points=args.tg_points,
         tg_lo=args.tg_lo, tg_hi=args.tg_hi, chirp_degree=args.chirp_degree,
         max_drag_iters=args.max_drag_iters,
         chirp_max_passes=args.chirp_max_passes,
         drop_origin=not args.keep_origin, outdir=outdir,
         sweep_path=(out_path if holds_runs else None),
-        overwrite=args.overwrite, force=args.force, jobs=args.jobs,
+        overwrite=args.overwrite, jobs=args.jobs,
         solver=solver, stop_on_error=args.stop_on_error, logger=logger)
 
     s = doc["summary"]

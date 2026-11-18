@@ -463,32 +463,33 @@ qubit a, |1> -> |2>: ``Omega = 2 w_p - w_a``, ``E_k - E_i = alpha`` (< 0), so
 
 
 def stark_scales(config: Dict[str, Any], t_g_ns: float, rows: Sequence[Dict[str, Any]],
-                 *, k2_MHz: float, k4_MHz: float = 0.0, eta: float = 1.0,
+                 *, ridge_law: Dict[str, Any], eta: float = 1.0,
                  amp_scale: float = 1.0, wp_offset_GHz: float = 0.0,
                  window_GHz: float = 2.0) -> Dict[int, float]:
     r"""``kappa`` per channel: its Stark shift as a MULTIPLE of the chirp.
 
-    The chirp is the target's measured Stark curve ``k2 |eta|^2 + k4 |eta|^4``
+    The chirp follows the target's measured ridge ``delta(|eta|)``
     (``tune_up.chirp_from_measured_shift``). Other transitions shift at the same
     leading order, so::
 
         dDelta_j(t) ~ kappa_j * delta_chirp(t),
-        kappa_j = [dE(f) - dE(i)] / [k2 eta^2 + k4 eta^4]
+        kappa_j = [dE(f) - dE(i)] / delta(eta)
 
     letting a channel track its detuning by reusing the chirp
     (:attr:`envelope.DragChannel.stark_scale`). Leading-order only: `kappa` drifts
     with drive (~30% over ``eta = 0.6..1.0`` against a chevron survey). `rows` are
-    :func:`interaction_channels` rows; `k2_MHz`/`k4_MHz` the MEASURED law the chirp
-    uses. Returns ``{_audit_beat_key(beat): kappa}``.
+    :func:`interaction_channels` rows; `ridge_law` the measured ridge the chirp
+    follows (:func:`ridge_chirp.law_from_table`). Returns ``{_audit_beat_key(beat): kappa}``.
     """
     from snail_solver.device_utils import build_coupler
     cpl, _w_p, _eta_pk = build_coupler(config, float(t_g_ns), float(amp_scale),
                                        float(wp_offset_GHz), None, None,
                                        chirp_coeffs_GHz=[])
     dE = level_stark_shifts(cpl, float(eta), window_GHz=window_GHz)
-    ref_MHz = float(k2_MHz) * eta ** 2 + float(k4_MHz) * eta ** 4
+    from snail_solver.ridge_chirp import shift_MHz
+    ref_MHz = float(shift_MHz(ridge_law, float(eta)))
     if not np.isfinite(ref_MHz) or abs(ref_MHz) < 1e-12:
-        raise ValueError("stark_scales needs a non-zero measured target law")
+        raise ValueError("stark_scales needs a non-zero measured target shift")
     out: Dict[int, float] = {}
     for r in rows:
         i, f = r.get("i_index"), r.get("f_index")

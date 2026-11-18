@@ -32,11 +32,11 @@ PY=$PY scripts/provenance.sh "$OUT" "s${SHARD}of${NSHARDS}" -- \
     "OUT=$OUT OFFSETS=$OFFSETS ETA=$ETA LEVELS=$LEVELS SHARD=$SHARD NSHARDS=$NSHARDS scripts/run_calib_ridge.sh" || {
     echo "provenance failed; not running" >&2; exit 1; }
 "$PY" -m snail_solver.subharmonic_gate_scan \
-    --device 6Gate4.7SNAIL.json --branch above --probe-shape gate \
+    --device 6Gate4.7SNAIL.json --branch above \
     --coupler-levels "$LEVELS" --amp-points 41 --wp-points 41 --tg-points 9 \
     --chirp-max-passes 200 --max-drag-iters 12 --t1-us 50 --t2-us 50 \
-    --chirp-free-fallback --drag-decouple-fallback \
-    --keep-origin --target-eta "$ETA" --chirp-source ridge --residual-cap 1 \
+    --drag-decouple-fallback \
+    --keep-origin --target-eta "$ETA" --residual-cap 1 \
     --shard "$SHARD/$NSHARDS" --column-workers "$WORKERS" --jobs "$JOBS" \
     --max-drag-channels 0 --envelope-m 3 --chirp-free-max-frac 0 \
     --offsets="$OFFSETS" --outdir "$DIR" --out "$DIR/$TAG.h5" \

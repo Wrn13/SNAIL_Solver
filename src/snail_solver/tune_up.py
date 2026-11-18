@@ -22,7 +22,8 @@ Its window scales as 1/|eta| so every row gets the same number of swaps.
 
 **Not all of the measured offset is a Stark shift.** The ridge splits into a static
 part surviving at zero drive (a pure carrier retune) and a drive-dependent part; only
-the latter has a shape along the pulse and belongs in the chirp (:func:`fit_shift_curve`).
+the latter has a shape along the pulse and belongs in the chirp
+(:func:`ridge_chirp.law_from_table`).
 
 Why fix the amplitude
 ---------------------
@@ -374,141 +375,6 @@ def plot_eta_vs_ns(result: Dict[str, Any], out: str = "figs/eta_vs_ns.png",
 # ===========================================================================
 # Step 1 -- the Rabi experiment: resonance vs drive strength
 # ===========================================================================
-def fit_shift_curve(eta: np.ndarray, delta_MHz: np.ndarray,
-                    weights: Optional[np.ndarray] = None,
-                    fit_static: bool = True) -> Dict[str, Any]:
-    """Fit delta(|eta|) = delta0 + k2 |eta|^2 + k4 |eta|^4 and split it in two.
-
-    * ``delta0`` -- the offset surviving at ZERO drive, from the static Hamiltonian
-      (qutrit anharmonicity, coupler dressing). It belongs in ``wp_offset_GHz``; a
-      chirp tracking it would double-count.
-    * ``k2``, ``k4`` -- the drive-dependent AC-Stark shift, the only part a chirp
-      can correct.
-
-    On evan_device the static part dominates (~-0.7 MHz); forcing the curve through
-    the origin would inflate k2/k4 into a wrong chirp. Use ``fit_static=False`` only
-    when the probe has no static offset. Even powers only: the shift depends on
-    intensity, and the chirp extrapolates down to |eta| = 0.
-
-    Parameters
-    ----------
-    eta : ndarray
-        Physical peak |eta| per row.
-    delta_MHz : ndarray
-        Measured resonance offset per row (MHz). NaNs are dropped.
-    weights : ndarray, optional
-        Per-row weight; pass the chevron contrast -- low-drive rows have the
-        broadest peaks and hence the noisiest ridge.
-    fit_static : bool, default True
-        Include the drive-independent term.
-
-    Returns
-    -------
-    dict
-        ``delta0`` (MHz), ``k2``, ``k4`` (MHz per |eta|^2 / ^4), ``r2``, ``n_used``,
-        ``resid_MHz``, ``stark_span_MHz`` (how much the drive-dependent part moves
-        across the measured window).
-    """
-    eta = np.asarray(eta, dtype=float)
-    y = np.asarray(delta_MHz, dtype=float)
-    ok = np.isfinite(eta) & np.isfinite(y)
-    n_min = 4 if fit_static else 3
-    if ok.sum() < n_min:
-        raise ValueError(f"need >= {n_min} usable rows to fit the shift curve, "
-                         f"got {ok.sum()}")
-    x, y = eta[ok], y[ok]
-    w = np.ones_like(x) if weights is None else np.asarray(weights, float)[ok]
-    w = np.sqrt(np.clip(w, 0.0, None))
-
-    cols = ([np.ones_like(x)] if fit_static else []) + [x ** 2, x ** 4]
-    M = np.stack(cols, axis=1)
-    coef, *_ = np.linalg.lstsq(M * w[:, None], y * w, rcond=None)
-    delta0 = float(coef[0]) if fit_static else 0.0
-    k2, k4 = float(coef[-2]), float(coef[-1])
-    resid = y - (delta0 + k2 * x ** 2 + k4 * x ** 4)
-    ss_tot = float(np.sum((y - y.mean()) ** 2))
-    r2 = 1.0 - float(np.sum(resid ** 2)) / ss_tot if ss_tot > 0 else float("nan")
-    stark = k2 * x ** 2 + k4 * x ** 4
-    return {"delta0": delta0, "k2": k2, "k4": k4, "r2": r2, "n_used": int(ok.sum()),
-            "resid_MHz": float(np.max(np.abs(resid))),
-            "stark_span_MHz": float(np.max(stark) - np.min(stark))}
-
-
-def shift_curve_stability(eta: np.ndarray, delta_MHz: np.ndarray,
-                          weights: Optional[np.ndarray] = None,
-                          target_eta: Optional[float] = None, *,
-                          cutoffs: Sequence[float] = (1.0, 0.9, 0.8, 0.7),
-                          fit_static: bool = True) -> Dict[str, Any]:
-    """Refit ``delta(|eta|)`` on nested weakest-drive subsets; report how much
-    the extrapolated ``delta(target_eta)`` moves.
-
-    A good ``r2`` over a mix of clean and contaminated rows says nothing about the few
-    highest-drive rows a chirp at ``target_eta`` depends on most. If dropping the top
-    10-30% of rows swings the shift at ``target_eta`` by a large fraction of itself,
-    the fit has not determined it. Unlike ``extrapolation_ratio`` this also catches
-    contamination of an INTERPOLATING fit.
-
-    Parameters
-    ----------
-    eta, delta_MHz, weights : ndarray
-        As passed to :func:`fit_shift_curve`.
-    target_eta : float, optional
-        Where to evaluate the extrapolated shift; defaults to ``max(eta)``.
-    cutoffs : sequence of float
-        Fractions of the max USED ``|eta|`` to refit on (nested, weakest-drive
-        subsets).
-    fit_static : bool
-        As in :func:`fit_shift_curve`.
-
-    Returns
-    -------
-    dict
-        ``cutoffs``, ``delta_by_cutoff`` (MHz, NaN where too few rows survive
-        a cutoff), ``n_used_by_cutoff``, ``target_eta``, and ``delta_spread``
-        (``(max - min) / max(|median|, eps)`` over the finite entries of
-        ``delta_by_cutoff``; NaN if fewer than 2 cutoffs produced a fit).
-    """
-    eta = np.asarray(eta, dtype=float)
-    y = np.asarray(delta_MHz, dtype=float)
-    ok = np.isfinite(eta) & np.isfinite(y)
-    w_all = np.ones_like(eta) if weights is None else np.asarray(weights, dtype=float)
-    cutoffs = list(cutoffs)
-    if not ok.any():
-        return {"cutoffs": cutoffs, "delta_by_cutoff": [float("nan")] * len(cutoffs),
-                "n_used_by_cutoff": [0] * len(cutoffs), "delta_spread": float("nan"),
-                "target_eta": float(target_eta) if target_eta is not None else float("nan")}
-    eta_max = float(np.max(eta[ok]))
-    eta_star = float(target_eta) if target_eta is not None else eta_max
-    n_min = 4 if fit_static else 3
-
-    delta_by_cutoff = []
-    n_used_by_cutoff = []
-    for c in cutoffs:
-        keep = ok & (eta <= float(c) * eta_max + 1e-12)
-        n_used_by_cutoff.append(int(keep.sum()))
-        if keep.sum() < n_min:
-            delta_by_cutoff.append(float("nan"))
-            continue
-        try:
-            fit = fit_shift_curve(eta[keep], y[keep], weights=w_all[keep],
-                                  fit_static=fit_static)
-        except ValueError:
-            delta_by_cutoff.append(float("nan"))
-            continue
-        delta_by_cutoff.append(float(fit["k2"] * eta_star ** 2 + fit["k4"] * eta_star ** 4))
-
-    finite = [d for d in delta_by_cutoff if np.isfinite(d)]
-    if len(finite) >= 2:
-        med = float(np.median(finite))
-        spread = (max(finite) - min(finite)) / max(abs(med), 1e-9)
-    else:
-        spread = float("nan")
-
-    return {"cutoffs": cutoffs, "delta_by_cutoff": delta_by_cutoff,
-            "n_used_by_cutoff": n_used_by_cutoff, "delta_spread": float(spread),
-            "target_eta": eta_star}
-
-
 def fit_chevron_center(offsets_GHz: np.ndarray, metric: np.ndarray) -> Dict[str, Any]:
     """Resonance offset of a constant-drive chevron, by fitting its ANALYTIC envelope.
 
@@ -655,11 +521,6 @@ class StarkCrossingInSweep(RabiFitError):
         self.crossing_eta = crossing_eta
 
 
-#: Weight of a ridge row HELD across a contrast/leakage drop, relative to the median
-#: surviving weight: too small to set k2/k4 alone, large enough that the unweighted
-#: r2 in `fit_shift_curve` does not reject the column over it.
-HELD_ROW_WEIGHT = 0.25
-
 #: A ridge step this many times the median adjacent step (and the typical step on
 #: either side) means the centre-finder CHANGED TRANSITION: the Stark shift is
 #: continuous in drive and cannot step.
@@ -673,43 +534,24 @@ def rabi_shift_table(config: Dict[str, Any], target_eta: float, *,
                      chirp_coeffs_GHz: Optional[Sequence[float]] = None,
                      drag_beat_GHz: Optional[float] = None, drag_n_pump: int = 1,
                      spec_abs_GHz: Optional[float] = None,
-                     wp_offset_GHz: float = 0.0, r2_min: float = 0.9,
+                     wp_offset_GHz: float = 0.0,
                      contrast_min: float = 0.35, gap_frac_max: float = 0.5,
                      nrmse_max: float = 0.1, secondary_max: float = 0.4,
-                     leak_max: float = 0.35, stability_max: float = 0.3,
-                     stability_cutoffs: Sequence[float] = (1.0, 0.9, 0.8, 0.7),
-                     window_tg: float = 2.0, n_time: int = 161, jobs: int = 0,
-                     zero_chirp_frac: float = 0.0,
+                     leak_max: float = 0.35,
+                     n_time: int = 161, jobs: int = 0,
                      max_span_growths: int = 3, max_wp_points: int = 121,
                      span_growth: str = "railed", max_compound_growths: int = 1,
-                     probe_shape: str = "constant",
-                     moment_weighting: str = "rabi",
                      solver: Optional[Dict[str, Any]] = None,
                      logger: Optional[logging.Logger] = None) -> Dict[str, Any]:
     """Step 1: measure the resonant pump offset as a function of drive strength.
 
-    One CONSTANT-amplitude chevron per drive strength: the pump frequency is scanned
-    and the population read out over TIME; the resonance is the offset of maximum
-    Rabi contrast. The constant probe measures the INSTANTANEOUS shift delta(|eta|),
-    exactly what the chirp needs, and is blind to DRAG (d eta/dt = 0), so
-    `drag_beat_GHz` only reaches the shaped cross-check in `calibrate_drag_offset`.
-
-    ``probe_shape="gate"`` exists because the constant probe fails at strong drive
-    (held at ``|eta| = 1.2`` on ``4Gate4.5SNAIL`` it leaks 0.245, transiently 0.93; the
-    shaped pulse at the same peak leaks 4e-3). A shaped rung reports a moment-weighted
-    average; the law being an even polynomial, the average is diagonal in
-    ``{eta^2, eta^4}`` (:func:`stark_chirp.stark_moments`)::
-
-        <delta>(eta*) = k2 M2 eta*^2 + k4 M4 eta*^4   ->   k2 = K2/M2, k4 = K4/M4
-
-    ``delta0`` is NOT rescaled, and downstream still receives a POINTWISE law. The
-    shift is smaller by ``M2`` (1.4x on a Hann with ``"rabi"``), but higher peak
-    drives become reachable and ``extrapolation_ratio -> 1``.
-
-    ``moment_weighting`` scales the chirp directly (the weightings span 2x). The
-    default ``"rabi"`` is derived (the chevron centre averages the shift against
-    ``sin theta(t)``) and confirmed by :func:`cross_check_probe_moments`; the others
-    are for comparison: their smaller ``M2`` OVERESTIMATES k2, hence the chirp.
+    One chevron per drive strength, each a full iSWAP played with the GATE'S OWN
+    envelope at peak ``|eta|`` over ``nominal_t_g(|eta|)``: the pump frequency is
+    scanned and the population read out over TIME; the resonance is the offset of
+    maximum Rabi contrast. DRAG is off. A gate-shaped rung reports the shift averaged
+    over its envelope, which :func:`ridge_chirp.law_from_table` converts to the
+    pointwise shift (``M2``). (A flat probe held at ``|eta| = 1.2`` on
+    ``4Gate4.5SNAIL`` leaks 0.245; the shaped pulse at the same peak leaks 4e-3.)
 
     Every point is an exact ``sesolve`` trajectory: ``amp_points * wp_points`` solves.
     The span and window are ADAPTIVE per row, since the linewidth
@@ -720,33 +562,23 @@ def rabi_shift_table(config: Dict[str, Any], target_eta: float, *,
     Parameters
     ----------
     eta_lo, eta_hi : float
-        Amplitude window as a FRACTION of `target_eta`. A constant probe held above
-        the operating drive stops being a two-level feature, hence ``eta_hi=1``.
+        Amplitude window as a FRACTION of `target_eta`.
     wp_span_MHz : float, optional
         Fixed offset span for every row; None sizes each row from its linewidth.
     span_linewidths : float
         Half-span in estimated linewidths when `wp_span_MHz` is None.
-    window_tg : float
-        Chevron window of a constant-probe row, in units of that row's
-        ``nominal_t_g(|eta|)`` (2 swaps each at constant drive); a shaped rung runs
-        one pulse.
-    r2_min : float
-        Refuse a fit worse than this (a railed ridge yields a plausible wrong chirp).
     contrast_min, gap_frac_max, nrmse_max, secondary_max, leak_max : float
         :func:`chevron_quality` thresholds; a row failing any is dropped.
-    stability_max : float
-        Warning-only threshold on :func:`shift_curve_stability`'s ``delta_spread``;
-        logged and recorded, never raises.
-    stability_cutoffs : sequence of float
-        Passed through to :func:`shift_curve_stability`.
 
     Returns
     -------
     dict
-        ``eta``, ``delta_MHz`` (the ridge), ``fit`` (from :func:`fit_shift_curve`),
-        ``stability`` (from :func:`shift_curve_stability`), ``t_g_ref_ns``,
-        ``target_eta``, ``contrast``, ``quality`` (the composite weight each row
-        was fit with), ``leakage`` (leak at each row's resonance), ``chevrons``.
+        ``eta``, ``delta_MHz`` (the ridge, NaN on dropped rows), ``t_g_ref_ns``,
+        ``target_eta``, ``contrast``, ``quality`` (each row's composite weight),
+        ``leakage`` (leak at each row's resonance), ``chevrons``,
+        ``stark_crossing_eta``. A railed ridge still raises :class:`RabiFitError`
+        and a ridge that steps raises :class:`StarkCrossingInSweep`, each carrying
+        this table.
     """
     from snail_solver import find_stark_resonance as FSR
 
@@ -765,13 +597,10 @@ def rabi_shift_table(config: Dict[str, Any], target_eta: float, *,
     spans = np.full(eta.size, np.nan)
     n_offsets = np.full(eta.size, float(wp_points))
     chevrons = []
-    shaped = str(probe_shape) != "constant"
     for i, e in enumerate(eta):
-        # window_tg x nominal_t_g(e) per constant row. A SHAPED rung is a full iSWAP
-        # over nominal_t_g(e) (amp_scale = 1.0 makes the peak exactly e only on a
-        # Hann: 2 * area_factor in general), so its window is the pulse.
+        # Each rung is a full iSWAP over nominal_t_g(e), so its window is the pulse.
         t_g_rung = nominal_t_g(config, float(e))
-        window_ns = t_g_rung if shaped else float(window_tg) * t_g_rung
+        window_ns = t_g_rung
         span = (float(wp_span_MHz) if wp_span_MHz is not None
                 else 2.0 * float(span_linewidths) * linewidth_MHz(e))
 
@@ -779,11 +608,10 @@ def rabi_shift_table(config: Dict[str, Any], target_eta: float, *,
         for attempt in range(int(max_span_growths) + 1):
             offsets_GHz = (np.linspace(-span / 2.0, span / 2.0, n_off) * 1e-3
                            + float(wp_offset_GHz))
-            chev = FSR.scan(config,
-                            t_g_rung if shaped else t_g0, 1.0,
+            chev = FSR.scan(config, t_g_rung, 1.0,
                             offsets_GHz, window_ns, int(n_time),
                             solver=solver, n_jobs=jobs, spec_abs_GHz=spec_abs_GHz,
-                            shape=("gate" if shaped else "constant"),
+                            shape="gate",
                             chirp_coeffs_GHz=None,
                             drag_n_pump=drag_n_pump, eta_op=float(e),
                             keep_full_channels=True)
@@ -844,8 +672,7 @@ def rabi_shift_table(config: Dict[str, Any], target_eta: float, *,
                      "leak_at_metric": chev["leak_at_metric"],
                      "leak_breakdown": leak_breakdown,
                      "norm_defect_max": chev["norm_defect_max"], "quality": q}
-        # A rejected chevron is not a resonance; one such row would otherwise set
-        # k2, k4 for the whole chirp. fit_shift_curve ignores NaNs.
+        # A rejected chevron is not a resonance: its ridge row is NaN.
         leak_txt = (f"leak {leakage[i]:.3f} (f_a {leak_breakdown['f_a']:.3f} "
                     f"f_b {leak_breakdown['f_b']:.3f} "
                     f"coupler {leak_breakdown['coupler']:.3f} "
@@ -903,7 +730,7 @@ def rabi_shift_table(config: Dict[str, Any], target_eta: float, *,
         _med = float(np.median(_d))
         _j = int(np.argmax(_d))
         # A step only counts if what follows SETTLES (a single wild row is noise, a
-        # monotone steepening is k4): compare against the typical step on each side.
+        # monotone steepening is physics): compare against the typical step each side.
         _lo, _hi = _d[:_j], _d[_j + 1:]
         _local = max(float(np.median(_lo)) if _lo.size else 0.0,
                      float(np.median(_hi)) if _hi.size else 0.0)
@@ -919,7 +746,6 @@ def rabi_shift_table(config: Dict[str, Any], target_eta: float, *,
                     f"centre-finder tracking a DIFFERENT transition above "
                     f"|eta| = {_eta_c:.3f} -- an avoided crossing inside the sweep.")
             partial["stark_crossing_eta"] = _eta_c
-            partial["fit"] = partial.get("fit")
             raise StarkCrossingInSweep(
                 f"the measured ridge steps {_d[_j]:.3f} MHz at |eta| = {_eta_c:.4f} "
                 f"({_d[_j] / max(_med, 1e-12):.0f}x the median step) and then holds "
@@ -933,145 +759,13 @@ def rabi_shift_table(config: Dict[str, Any], target_eta: float, *,
                 f"is inside the window, or lower --eta-hi / the target drive to stay "
                 f"below |eta| = {_eta_c:.3f}.", partial, crossing_eta=_eta_c)
 
-    # Rescue when too few rows survive: rows drop for leakage/low contrast at the TOP
-    # of the drive range, so survivors are a prefix in |eta|. Hold the last good value
-    # across the dropped tail (and the first across any dropped head) -- a floor that
-    # UNDER-states a monotone law, so the chirp is conservative. Held rows get
-    # HELD_ROW_WEIGHT, not zero: r2 is computed unweighted, so a zero-weight flat tail
-    # would still fail r2_min. Recorded in `n_held` (on the RabiFitError table only;
-    # the success return drops it): such a law is weaker evidence.
-    held = np.zeros(eta.size, dtype=bool)
-    if int(np.isfinite(ridge).sum()) < 4 and np.isfinite(ridge).any():
-        _good = np.flatnonzero(np.isfinite(ridge))
-        _w = float(np.nanmedian(quality[_good])) if np.isfinite(
-            quality[_good]).any() else 1.0
-        _w = HELD_ROW_WEIGHT * (_w if np.isfinite(_w) else 1.0)
-        _last = float(ridge[_good[-1]])
-        for _i in range(_good[-1] + 1, eta.size):
-            if not np.isfinite(ridge[_i]):
-                ridge[_i], held[_i], quality[_i] = _last, True, _w
-        _first = float(ridge[_good[0]])
-        for _i in range(_good[0] - 1, -1, -1):
-            if not np.isfinite(ridge[_i]):
-                ridge[_i], held[_i], quality[_i] = _first, True, _w
-        if held.any() and logger:
-            logger.info(
-                f"  rabi: only {_good.size} row(s) survived the contrast/leakage "
-                f"floor -- HOLDING the ridge at {_last:+.4f} MHz across "
-                f"{int(held.sum())} dropped row(s) so the law stays determined. The "
-                f"held rows carry {HELD_ROW_WEIGHT:g}x the surviving rows' weight "
-                f"and the shift is assumed flat beyond the last row that swapped, "
-                f"which under-states it.")
-    partial["held"] = held
-    partial["n_held"] = int(held.sum())
-
-    # Re-raised as RabiFitError with the table attached, so main() can still save and
-    # draw the chevrons ("which rows dropped, and why" is the diagnosis).
-    try:
-        fit = fit_shift_curve(eta, ridge, weights=quality)
-    except ValueError as exc:
-        dropped = [f"|eta|={c['eta']:.3f} {c['dropped']}"
-                   for c in partial["chevrons"] if c.get("dropped")]
-        raise RabiFitError(
-            f"{exc}. Dropped rows: {', '.join(dropped) if dropped else 'none'}. "
-            f"Inspect the chevrons: 'multi_peak' means a competing resonance sits "
-            f"in the window, 'low_contrast' means the probe never completed a swap "
-            f"there. Widen --wp-span-MHz if the ridge is leaving the window, or "
-            f"lower --eta-hi to stay inside the drive range that still swaps.",
-            partial) from exc
-    if shaped:
-        # A shaped rung reported <delta>: undo the envelope moments ONCE so consumers
-        # receive a pointwise k2/k4. delta0 is drive-independent and not rescaled;
-        # stark_span_MHz stays in measured units, like the residual it is compared to.
-        M2, M4 = probe_moments(config, moment_weighting)
-        fit = dict(fit, k2=float(fit["k2"]) / M2, k4=float(fit["k4"]) / M4,
-                   K2_measured=float(fit["k2"]), K4_measured=float(fit["k4"]),
-                   M2=float(M2), M4=float(M4),
-                   moment_weighting=str(moment_weighting))
-    fit["probe_shape"] = str(probe_shape)
-    partial["fit"] = fit
-    stability = shift_curve_stability(eta, ridge, weights=quality, target_eta=target_eta,
-                                      cutoffs=stability_cutoffs)
-    partial["stability"] = stability
-
-    # r2 is RELATIVE, so a column with a near-zero Stark shift fails it on a small
-    # denominator even with pristine chevrons (delta = -100 MHz, 2026-09-17: contrast
-    # >= 0.874, leak <= 0.001, r2 = 0.585 on a 0.405 MHz signal). What matters is
-    # whether a chirp would DO anything: the excursion |k2 eta^2 + k4 eta^4| against
-    # the half-width 1/(2 t_g). Keep --zero-chirp-frac conservative (a 48% excursion
-    # was worth 2.81x; 10-15% columns are the recoverable ones). Off by default here
-    # (it changes the pulse), but run_tune_up passes chirp_free_max_frac when unset.
-    _exc = abs(fit["k2"] * target_eta ** 2 + fit["k4"] * target_eta ** 4)
-    _half_lw = 1e3 / (2.0 * float(partial.get("t_g_ref_ns") or nominal_t_g(
-        config, target_eta)))
-    _frac = _exc / _half_lw if _half_lw else float("inf")
-    fit["chirp_excursion_MHz"] = float(_exc)
-    fit["chirp_excursion_frac_linewidth"] = float(_frac)
-    fit["chirp_zeroed"] = False
-    fit["stark_absorbed_MHz"] = 0.0
-    if (not (fit["r2"] >= r2_min)) and zero_chirp_frac > 0.0 \
-            and _frac <= zero_chirp_frac:
-        # The shift at eta* is static, not absent: ABSORB it into delta0 (a retuned
-        # carrier) instead of discarding it. Both are resonance offsets in the same
-        # frame, so they add.
-        _stark = float(fit["k2"]) * target_eta ** 2 + float(fit["k4"]) * target_eta ** 4
-        fit["k2"], fit["k4"] = 0.0, 0.0
-        fit["chirp_zeroed"] = True
-        fit["stark_absorbed_MHz"] = float(_stark)
-        fit["delta0_before_absorb_MHz"] = float(fit["delta0"])
-        fit["delta0"] = float(fit["delta0"]) + _stark
-        fit["stark_span_MHz"] = 0.0
-        if logger:
-            logger.info(
-                f"  rabi: r2 = {fit['r2']:.3f} < {r2_min}, but the chirp would sweep "
-                f"only {_exc:.3f} MHz = {_frac:.0%} of the {_half_lw:.2f} MHz "
-                f"half-linewidth (<= --zero-chirp-frac {zero_chirp_frac:g}). The "
-                f"shift is static rather than absent, so it is ABSORBED INTO THE "
-                f"CARRIER: delta0 {fit['delta0_before_absorb_MHz']:+.4f} "
-                f"-> {fit['delta0']:+.4f} MHz ({_stark:+.4f} MHz of Stark shift at "
-                f"eta* = {target_eta:g}), and the chirp is ZERO.")
-    if not (fit["r2"] >= r2_min) and not fit["chirp_zeroed"]:
-        raise RabiFitError(
-            f"the ridge is not well described by delta0 + k2|eta|^2 + k4|eta|^4 "
-            f"(r2 = {fit['r2']:.3f} < {r2_min}, residual {fit['resid_MHz']:.4f} MHz). "
-            f"The ridge may be tracking leakage rather than the Stark shift, or the "
-            f"offset grid may be too coarse to resolve it. Inspect the chevrons "
-            f"before trusting a chirp built from them.", partial)
-    # A drive-dependent span below the fit's scatter is not a measured shift (the
-    # static part is still trustworthy).
-    if fit["stark_span_MHz"] <= fit["resid_MHz"] and not fit["chirp_zeroed"]:
-        raise RabiFitError(
-            f"the DRIVE-DEPENDENT shift ({fit['stark_span_MHz']:.4f} MHz across "
-            f"|eta| in [{eta[0]:.2f}, {eta[-1]:.2f}]) is smaller than the fit residual "
-            f"({fit['resid_MHz']:.4f} MHz), so there is no resolved Stark shift to "
-            f"build a chirp from. The static offset delta0 = {fit['delta0']:+.4f} MHz "
-            f"is still meaningful -- calibrate wp_offset and run without a chirp, or "
-            f"widen --eta-lo/--eta-hi and refine --wp-points until the drive "
-            f"dependence clears the noise.", partial)
+    # No law is fitted here: the chirp is read off this ridge by
+    # `ridge_chirp.law_from_table`, which re-derives it from the chevrons and judges
+    # railed / empty ridges itself.
     if logger:
-        if shaped:
-            logger.info(f"  rabi: SHAPED probe ({config.get('envelope')}), moments "
-                        f"M2={fit['M2']:.4f} M4={fit['M4']:.4f} "
-                        f"({fit['moment_weighting']}): measured K2={fit['K2_measured']:+.4f} "
-                        f"-> pointwise k2={fit['k2']:+.4f}")
-        logger.info(f"  rabi: delta0={fit['delta0']:+.4f} MHz (static), "
-                    f"k2={fit['k2']:+.4f} MHz/|eta|^2, k4={fit['k4']:+.4f} "
-                    f"MHz/|eta|^4, r2={fit['r2']:.4f} over {fit['n_used']} rows; "
-                    f"drive-dependent span {fit['stark_span_MHz']:.4f} MHz vs "
-                    f"residual {fit['resid_MHz']:.4f} MHz")
-        # Warn-only: the shift at target_eta may be underdetermined even at good r2.
-        if np.isfinite(stability["delta_spread"]) and stability["delta_spread"] > stability_max:
-            logger.info(f"  WARNING: delta(target_eta) is UNSTABLE under row cutoffs "
-                        f"(spread {stability['delta_spread']:.2f} > {stability_max}, "
-                        f"values {['%.2f' % d for d in stability['delta_by_cutoff']]} MHz "
-                        f"over cutoffs {stability['cutoffs']}) -- the fit has not "
-                        f"determined the shift at this drive; it has found a curve "
-                        f"through noisy/contaminated rows. Treat any chirp built from "
-                        f"it as a candidate, not a calibration.")
-    return {"eta": eta, "delta_MHz": ridge, "fit": fit, "stability": stability,
-            "t_g_ref_ns": t_g0, "target_eta": float(target_eta), "contrast": contrast,
-            "quality": quality, "leakage": leakage,
-            "windows_ns": windows, "spans_MHz": spans, "chevrons": chevrons}
+        logger.info(f"  rabi: {int(np.isfinite(ridge).sum())}/{ridge.size} ridge rows "
+                    f"usable; the chirp is read off the ridge (ridge_chirp)")
+    return partial
 
 
 # ===========================================================================
@@ -1133,58 +827,10 @@ def shape_config(config: Dict[str, Any]) -> tuple:
     return kind, kw
 
 
-def cross_check_probe_moments(config: Dict[str, Any], target_eta: float, *,
-                              weightings: Sequence[str] = ("rabi", "uniform",
-                                                           "coupling"),
-                              logger: Optional[logging.Logger] = None,
-                              **kw: Any) -> Dict[str, Any]:
-    """Pin the moment weighting by measuring the law BOTH ways at the same drive.
-
-    The weightings (``"rabi"`` = ``sin theta(t)``, ``"uniform"``, ``"coupling"``)
-    span 2x in ``k2``. At a drive weak enough (``target_eta <~ 0.5``) that the
-    CONSTANT probe is clean, its pointwise ``k2/k4`` are ground truth; the right
-    convention is the one whose deconvolved shaped fit reproduces them. As run
-    (4Gate4.5-like, delta = -100 MHz, target_eta = 0.45, 7 rows): ``"rabi"`` within
-    ~4% on ``k2``, ``"coupling"`` 19%, ``"uniform"`` 2.1x. ``M4`` is NOT pinned by so
-    short a ladder (k2/k4 ~96% anticorrelated), so read the ``k2`` column.
-
-    ``**kw`` goes to :func:`rabi_shift_table`. Returns ``constant`` (the reference
-    fit), ``shaped`` (per weighting: ``k2``, ``k4`` and relative errors) and ``best``
-    (smallest ``k2`` error).
-    """
-    log = logger or logging.getLogger("tune_up")
-    ref = rabi_shift_table(config, target_eta, probe_shape="constant",
-                           logger=log, **kw)["fit"]
-    log.info(f"cross-check: constant probe gives k2={ref['k2']:+.4f} "
-             f"k4={ref['k4']:+.4f} (r2={ref['r2']:.4f})")
-    # ONE shaped measurement; the weightings differ only in the deconvolution.
-    shaped_raw = rabi_shift_table(config, target_eta, probe_shape="gate",
-                                  moment_weighting=weightings[0], logger=log,
-                                  **kw)["fit"]
-    K2, K4 = shaped_raw["K2_measured"], shaped_raw["K4_measured"]
-    out: Dict[str, Any] = {}
-    for w in weightings:
-        M2, M4 = probe_moments(config, w)
-        k2, k4 = K2 / M2, K4 / M4
-        err2 = abs(k2 - ref["k2"]) / max(abs(ref["k2"]), 1e-12)
-        out[str(w)] = {"M2": float(M2), "M4": float(M4), "k2": float(k2),
-                       "k4": float(k4), "k2_rel_err": float(err2),
-                       "k4_rel_err": float(abs(k4 - ref["k4"])
-                                           / max(abs(ref["k4"]), 1e-12))}
-        log.info(f"cross-check: {w:9s} M2={M2:.4f} -> k2={k2:+.4f} "
-                 f"({100 * err2:+.1f}% vs constant)")
-    best = min(out, key=lambda w: out[w]["k2_rel_err"])
-    log.info(f"cross-check: best weighting = {best!r} "
-             f"({100 * out[best]['k2_rel_err']:.1f}% k2 error)")
-    return {"constant": ref, "shaped": out, "best": best,
-            "K2_measured": float(K2), "K4_measured": float(K4),
-            "target_eta": float(target_eta)}
-
-
-def probe_moments(config: Dict[str, Any], weighting: str = "rabi") -> tuple:
+def probe_moments(config: Dict[str, Any]) -> tuple:
     """``(M2, M4)`` for THIS device's envelope -- see :func:`stark_chirp.stark_moments`.
 
-    Read off the configured shape, so a shaped probe and the chirp built from its fit
+    Read off the configured shape, so the probe and the chirp built from its ridge
     cannot disagree about which pulse was played.
     """
     from snail_solver.stark_chirp import stark_moments
@@ -1196,7 +842,7 @@ def probe_moments(config: Dict[str, Any], weighting: str = "rabi") -> tuple:
                               dtype=complex))
         return s ** 2                       # |eta(u)|^2 / eta_peak^2
 
-    return stark_moments(shape_fn, weighting)
+    return stark_moments(shape_fn)
 
 
 def _resolve_drag_channels(beat_GHz: Optional[float], n_pump: int = 1,
@@ -1238,28 +884,24 @@ def chirp_from_measured_shift(table: Dict[str, Any], target_eta: Optional[float]
                               shape_kw: Optional[Dict[str, Any]] = None,
                               max_iters: int = 12,
                               tol_GHz: float = 1e-12,
-                              quartic_warn: float = 0.25,
                               couple_drag: bool = True,
                               carrier_extra_GHz: float = 0.0,
                               ridge_law: Optional[Dict[str, Any]] = None
                               ) -> Dict[str, Any]:
     """Step 2: project the measured shift onto the Legendre chirp basis.
 
-    With `ridge_law` (:func:`ridge_chirp.law_from_table`) the shift along the pulse is
-    the law read off the measured ridge instead of ``k2|eta|^2 + k4|eta|^4``, and its
-    ``delta0`` is the static part; ``quartic_fraction`` is then NaN (no truncated
-    series) and ``chirp_source`` is ``"ridge"``.
+    `ridge_law` (:func:`ridge_chirp.law_from_table`) is REQUIRED: the shift along the
+    pulse is the law read off the measured ridge, and its ``delta0`` is the static
+    part.
 
-    Evaluates the fitted shift ``k2 |eta|^2 + k4 |eta|^4`` along the pulse (``|eta(u)|
-    = eta* cos^2(pi u / 2)`` for a Hann) and projects delta(u) onto Legendre
-    polynomials by Gauss-Legendre quadrature. delta(u) is a polynomial in cos(pi u / 2),
-    NOT in u, so the Legendre series never terminates: every `degree` truncates. It
-    converges fast (Hann, k2 term alone: peak error ~16% at degree 4, ~0.7% at 8,
-    ~4e-5 at 12). The table's ``k2``/``k4`` are already the instantaneous law (a
-    constant probe, or a shaped probe deconvolved by :func:`rabi_shift_table`), so no
-    deconvolution happens here. ``rel_diff`` compares against
+    Evaluates the ridge law along the pulse (``|eta(u)| = eta* cos^2(pi u / 2)`` for a
+    Hann) and projects delta(u) onto Legendre polynomials by Gauss-Legendre
+    quadrature. delta(u) is not a polynomial in u, so every `degree` truncates; it
+    converges fast (Hann, |eta|^2 shift: peak error ~16% at degree 4, ~0.7% at 8,
+    ~4e-5 at 12). The ridge law is already instantaneous (a shaped probe is
+    deconvolved in :func:`ridge_chirp.law_from_table`). ``rel_diff`` compares against
     ``stark_chirp.stark_chirp_seed``, a pure-|eta|^2 HANN shape with the same mean, so
-    it also picks up k4, a non-Hann `shape` and DRAG.
+    it also picks up higher powers of |eta|, a non-Hann `shape` and DRAG.
 
     DRAG is a fixed point, not a formula
     -------------------------------------
@@ -1267,7 +909,7 @@ def chirp_from_measured_shift(table: Dict[str, Any], target_eta: Optional[float]
     see :func:`drag.apply_drag`), and the Stark shift follows the magnitude of that
     TOTAL drive. But ``Delta(t) = 2 pi beat + (stark_scale - n_pump) delta(t)`` moves
     with the chirp being computed, so with `couple_drag` the two are iterated to a
-    fixed point. k2/k4 from the DRAG-free probe still apply (DRAG only adds drive).
+    fixed point. The DRAG-free ridge law still applies (DRAG only adds drive).
     The correction scales as 1/t_g, so the coupled chirp is length-dependent and
     ``run_tune_up``'s outer loop re-solves chirp and length together.
     ``couple_drag=False`` keeps the DRAG-off chirp (see the comment in the loop).
@@ -1278,7 +920,7 @@ def chirp_from_measured_shift(table: Dict[str, Any], target_eta: Optional[float]
         ``coeffs_GHz`` (length degree+1, c_0 = 0 when pinned); ``stark_mean_GHz``
         (the unpinned c_0, the pulse-mean Stark shift); ``static_GHz`` (the fit's
         ``delta0``); ``mean_shift_GHz`` (their sum, the carrier offset);
-        ``rel_diff``; ``quartic_fraction``; ``perturbative_ok``; ``degree``;
+        ``rel_diff``; ``degree``;
         ``target_eta``; ``measured_eta_max`` and ``extrapolation_ratio`` (target_eta
         over the largest measured |eta|; well above 1 means the chirp's peak is
         extrapolated). With DRAG on also ``drag_iters``, ``drag_coupled``,
@@ -1288,19 +930,16 @@ def chirp_from_measured_shift(table: Dict[str, Any], target_eta: Optional[float]
         decoupled) and ``neglected_shift_frac`` (the DRAG shift a decoupled chirp
         leaves out, over the peak shift; 0 when coupled).
 
-    ``quartic_fraction = |k4 eta*^4 / k2 eta*^2|`` sizes the last kept term of the
-    truncated POWER series in |eta| (not the Legendre series); when not small, the
-    unmeasured eta^6 term is plausibly as large. ``perturbative_ok`` flags it at
-    `quartic_warn` (0.25 -> next term ~6%). It inherits the fit's instability;
-    :func:`shift_curve_stability` is independent.
     """
     from snail_solver import stark_chirp as SC
 
-    fit = (dict(delta0=ridge_law["delta0"]) if ridge_law is not None
-           else table["fit"])
+    if ridge_law is None:
+        raise ValueError("chirp_from_measured_shift needs ridge_law "
+                         "(ridge_chirp.law_from_table): the measured ridge is the "
+                         "only chirp source")
+    from snail_solver.ridge_chirp import shift_MHz
+    fit = dict(delta0=ridge_law["delta0"])
     eta_star = float(target_eta if target_eta is not None else table["target_eta"])
-    k2, k4 = ((float("nan"), float("nan")) if ridge_law is not None
-              else (float(fit["k2"]), float(fit["k4"])))
     # eta_star may exceed the measured window: flag the extrapolation.
     measured_eta = table.get("eta")
     measured_eta_max = (float(np.nanmax(np.asarray(measured_eta, dtype=float)))
@@ -1317,10 +956,7 @@ def chirp_from_measured_shift(table: Dict[str, Any], target_eta: Optional[float]
     amp = eta_star * s
 
     def shift_GHz(a):                                      # MHz law -> GHz
-        if ridge_law is not None:
-            from snail_solver.ridge_chirp import shift_MHz
-            return np.asarray(shift_MHz(ridge_law, a), dtype=float) * 1e-3
-        return (k2 * a ** 2 + k4 * a ** 4) * 1e-3
+        return np.asarray(shift_MHz(ridge_law, a), dtype=float) * 1e-3
 
     delta_GHz = shift_GHz(amp)
     base_norm = float(np.linalg.norm(delta_GHz))
@@ -1413,18 +1049,11 @@ def chirp_from_measured_shift(table: Dict[str, Any], target_eta: Optional[float]
     analytic = SC.stark_chirp_seed(stark_mean_GHz, degree=degree, pin_c0=pin_c0)
     denom = float(np.linalg.norm(analytic))
     rel_diff = float(np.linalg.norm(coeffs - analytic) / denom) if denom else float("nan")
-    if ridge_law is not None:
-        quartic = float("nan")                  # no truncated series to judge
-    else:
-        quartic = (abs(k4 * eta_star ** 4) / abs(k2 * eta_star ** 2)
-                   if k2 else float("inf"))
     return {"coeffs_GHz": coeffs, "mean_shift_GHz": mean_shift_GHz,
-            "chirp_source": "ridge" if ridge_law is not None else "law",
+            "chirp_source": "ridge",
             "stark_mean_GHz": stark_mean_GHz,
             "static_GHz": float(fit.get("delta0", 0.0)) * 1e-3,
-            "rel_diff": rel_diff, "quartic_fraction": float(quartic),
-            "perturbative_ok": bool(ridge_law is not None
-                                    or quartic < quartic_warn), **extra,
+            "rel_diff": rel_diff, **extra,
             "degree": int(degree), "target_eta": eta_star,
             "measured_eta_max": measured_eta_max,
             "extrapolation_ratio": extrapolation_ratio}
@@ -1488,7 +1117,6 @@ def plot_rabi_table(table: Dict[str, Any], out: str = "figs/rabi_chevrons.png",
     # A replayed table has no ridge of its own until step 1b writes one back.
     ridge = np.asarray(table.get("delta_MHz", np.full(eta.size, np.nan)), dtype=float)
     leakage = np.asarray(table.get("leakage", np.full(eta.size, np.nan)), dtype=float)
-    fit = table.get("fit")
     n = len(chevrons)
     # Single-hue ramp for leakage rasters: color follows the entity (leakage is
     # always _C_LEAK), rather than a second multi-hue map competing with viridis.
@@ -1601,14 +1229,6 @@ def plot_rabi_table(table: Dict[str, Any], out: str = "figs/rabi_chevrons.png",
         reasons = sorted({ch.get("dropped") for ch in chevrons if ch.get("dropped")})
         axr.plot(eta[~ok], np.zeros((~ok).sum()), "x", ms=9, color=_C_VERTEX,
                  label=f"dropped ({', '.join(reasons)})" if reasons else "dropped")
-    if fit:
-        xs = np.linspace(0.0, float(eta.max()) * 1.05, 300)
-        axr.plot(xs, fit["delta0"] + fit["k2"] * xs ** 2 + fit["k4"] * xs ** 4,
-                 "-", lw=2.0, color=_C_INK,
-                 label=(rf"$\delta =$ {fit['delta0']:+.3f} "
-                        rf"{fit['k2']:+.3f}$\,|\eta|^2$ {fit['k4']:+.3f}$\,|\eta|^4$"
-                        rf"   ($r^2$ = {fit['r2']:.4f})"))
-        axr.axhline(fit["delta0"], color=_C_INK, ls=":", lw=1.2)
     axr.set_xlabel(r"drive strength $|\eta|$")
     axr.set_ylabel("resonance offset (MHz)")
     axr.set_title("the shift curve the chirp is built from", fontsize=10)
@@ -1616,12 +1236,7 @@ def plot_rabi_table(table: Dict[str, Any], out: str = "figs/rabi_chevrons.png",
     axr.grid(alpha=0.25)
 
     axLr.plot(eta, leakage, "o-", ms=7, lw=1.4, color=_C_LEAK, label="leak at resonance")
-    stability = table.get("stability")
-    if stability and np.isfinite(stability.get("delta_spread", np.nan)):
-        axLr.set_title(f"leakage vs drive   (fit stability spread "
-                       f"{stability['delta_spread']:.2f})", fontsize=10)
-    else:
-        axLr.set_title("leakage vs drive", fontsize=10)
+    axLr.set_title("leakage vs drive", fontsize=10)
     axLr.axvline(float(table["target_eta"]), color=_C_INK, ls=":", lw=1.4,
                 label=f"target_eta={float(table['target_eta']):.2f}")
     axLr.set_xlabel(r"drive strength $|\eta|$")
@@ -1649,26 +1264,6 @@ def _cell_edges(centers: np.ndarray) -> np.ndarray:
     mid = 0.5 * (c[:-1] + c[1:])
     return np.concatenate([[c[0] - (mid[0] - c[0])], mid,
                            [c[-1] + (c[-1] - mid[-1])]])
-
-
-def _law_at(fit: Dict[str, Any], eta: np.ndarray) -> Optional[np.ndarray]:
-    """``delta(|eta|)`` from a stored fit, or None when there is no law.
-
-    Sums whatever ``k<n>`` powers the fit carries. None rather than raising: a
-    FAILED column has no law but its ridge is still worth drawing.
-    """
-    if not fit:
-        return None
-    terms = [(int(k[1:]), float(v)) for k, v in fit.items()
-             if isinstance(k, str) and len(k) > 1 and k[0] == "k"
-             and k[1:].isdigit() and v is not None]
-    if not terms:
-        return None
-    out = np.full_like(np.asarray(eta, dtype=float),
-                       float(fit.get("delta0") or 0.0))
-    for power, coeff in terms:
-        out = out + coeff * np.asarray(eta, dtype=float) ** power
-    return out
 
 
 def plot_chirp_ridge(table: Dict[str, Any], proj: Dict[str, Any], wp_offset_GHz: float,
@@ -1712,7 +1307,6 @@ def plot_chirp_ridge(table: Dict[str, Any], proj: Dict[str, Any], wp_offset_GHz:
         eta = np.asarray(ridge_law["ridge_eta"], dtype=float)
         ridge = np.asarray(ridge_law["ridge_MHz"], dtype=float)
         status = list(ridge_law.get("ridge_status") or [])
-    fit = table.get("fit") or {}
     target_eta = float(proj["target_eta"])
     measured_eta_max = float(proj.get("measured_eta_max", np.nanmax(eta)))
 
@@ -1750,10 +1344,10 @@ def plot_chirp_ridge(table: Dict[str, Any], proj: Dict[str, Any], wp_offset_GHz:
     if target_eta > measured_eta_max:
         ax.axhline(measured_eta_max, color=_C_VERTEX, ls=":", lw=1.6,
                   label=f"measured up to |eta|={measured_eta_max:.2f}")
-    law = _law_at(fit, ys)
-    if law is not None:
-        ax.plot(law, ys, "-", lw=1.4, color="white", alpha=0.85,
-               label="fitted ridge")
+    if ridge_law is not None and ridge_law.get("nodes_eta") is not None:
+        from snail_solver.ridge_chirp import shift_MHz
+        ax.plot(float(ridge_law.get("delta0", 0.0)) + shift_MHz(ridge_law, ys), ys,
+                "-", lw=1.4, color="white", alpha=0.85, label="ridge law")
     _trk = (np.array([st == "tracked" for st in status]) if status is not None
             and len(status) == len(ridge) else np.zeros(ridge.shape, bool))
     ax.plot(ridge[~_trk], eta[~_trk], "o", ms=6, color="white", mec=_C_INK, mew=1.0,
@@ -1791,6 +1385,7 @@ def post_chirp_table(config: Dict[str, Any], record: Dict[str, Any], *,
                      span_linewidths: float = 4.0, n_time: int = 161,
                      compare_flat: bool = True, reproject_chirp: bool = False,
                      rabi_table: Optional[Dict[str, Any]] = None,
+                     ridge_law: Optional[Dict[str, Any]] = None,
                      chirp_degree: int = 8, jobs: int = 0,
                      solver: Optional[Dict[str, Any]] = None,
                      logger: Optional[logging.Logger] = None) -> Dict[str, Any]:
@@ -1824,6 +1419,9 @@ def post_chirp_table(config: Dict[str, Any], record: Dict[str, Any], *,
     rabi_table : dict, optional
         Required when `reproject_chirp` is True; the :func:`rabi_shift_table`
         result the chirp was originally built from.
+    ridge_law : dict, optional
+        Required when `reproject_chirp` is True: :func:`ridge_chirp.law_from_table`
+        of `rabi_table` (``stages.ridge_law`` of the record).
     jobs, solver : as in :func:`rabi_shift_table`.
 
     Returns
@@ -1846,9 +1444,10 @@ def post_chirp_table(config: Dict[str, Any], record: Dict[str, Any], *,
     drag_beat_GHz = record.get("drag_beat_GHz")
     drag_n_pump = int(record.get("drag_n_pump") or 1)
 
-    if reproject_chirp and rabi_table is None:
-        raise ValueError("reproject_chirp=True needs rabi_table (the "
-                         "rabi_shift_table result the chirp was built from)")
+    if reproject_chirp and (rabi_table is None or ridge_law is None):
+        raise ValueError("reproject_chirp=True needs rabi_table and ridge_law (the "
+                         "rabi_shift_table result the chirp was built from, and "
+                         "ridge_chirp.law_from_table of it)")
 
     eta = np.linspace(float(eta_lo), float(eta_hi), int(amp_points)) * target_eta
     transfer_chirped = np.full(eta.size, np.nan)
@@ -1866,7 +1465,7 @@ def post_chirp_table(config: Dict[str, Any], record: Dict[str, Any], *,
             chirp_i = [float(c) for c in chirp_from_measured_shift(
                 rabi_table, float(e), degree=chirp_degree,
                 drag_beat_GHz=drag_beat_GHz, drag_n_pump=drag_n_pump,
-                t_g=t_g_i)["coeffs_GHz"]]
+                t_g=t_g_i, ridge_law=ridge_law)["coeffs_GHz"]]
         else:
             chirp_i = chirp_star
 
@@ -1930,7 +1529,7 @@ def plot_post_chirp_table(post: Dict[str, Any], out: str = "figs/post_chirp_chev
     Per drive row: chirped raster; flat raster (same scale, A/B); envelopes with
     leakage; time trace at ``wp_offset``. Bottom band: transfer, leakage and
     resonance residual vs ``|eta|`` (residual ~0 where the chirp is valid), with the
-    constant-probe ridge overlaid if `rabi_table` is given. Returns the path.
+    measured Rabi ridge overlaid if `rabi_table` is given. Returns the path.
     """
     plt = _pyplot()
 
@@ -2056,7 +1655,7 @@ def plot_post_chirp_table(post: Dict[str, Any], out: str = "figs/post_chirp_chev
         rt_ridge = np.asarray(rabi_table["delta_MHz"], dtype=float)
         ok = np.isfinite(rt_ridge)
         ax_rs.plot(rt_eta[ok], rt_ridge[ok], "x--", ms=6, lw=1.0, color=_C_INK,
-                  alpha=0.7, label="constant-probe ridge")
+                  alpha=0.7, label="Rabi ridge")
     ax_rs.axhline(0.0, color=_C_INK, ls=":", lw=1.2)
     ax_rs.axvline(target_eta, color=_C_INK, ls=":", lw=1.4)
     ax_rs.set_xlabel(r"drive strength $|\eta|$")
@@ -2272,8 +1871,8 @@ def calibrate_drag_offset(config: Dict[str, Any], t_g: float, target_eta: float,
 
     The empirical counterpart to the quadrature model in
     :func:`chirp_from_measured_shift`, which ASSUMES the shift follows the total drive
-    through the constant-probe law; any other DRAG mechanism shows up only here.
-    Both legs use the SHAPED chevron (a constant probe has no quadrature). Pass
+    through the DRAG-off ridge; any other DRAG mechanism shows up only here.
+    Both legs use the shaped chevron. Pass
     `predicted_GHz` to get ``excess_GHz``; both are pulse-averaged, so comparable.
     """
     from snail_solver import find_stark_resonance as FS
@@ -2365,13 +1964,15 @@ def drag_shift_table(config: Dict[str, Any], target_eta: float, drag_beat_GHz: f
 
 
 def project_nodrag_mean(table: Dict[str, Any], target_eta: float,
-                        degree: int = 8) -> float:
+                        degree: int = 8, *,
+                        ridge_law: Dict[str, Any]) -> float:
     """Pulse-averaged shift with the DRAG quadrature switched off (GHz).
 
     Subtracted from the DRAG-on mean, it gives the model's predicted DRAG shift.
+    `ridge_law` is :func:`ridge_chirp.law_from_table` of `table`.
     """
-    return float(chirp_from_measured_shift(table, target_eta,
-                                           degree=degree)["mean_shift_GHz"])
+    return float(chirp_from_measured_shift(table, target_eta, degree=degree,
+                                           ridge_law=ridge_law)["mean_shift_GHz"])
 
 
 # ===========================================================================
@@ -2399,26 +2000,22 @@ def run_tune_up(config: Dict[str, Any], target_eta: float, *,
                 drag_beat_GHz: Optional[float] = None, drag_n_pump: int = 1,
                 drag_channels=None,
                 spec_abs_GHz: Optional[float] = None, chirp_degree: int = 8,
-                quartic_warn: float = 0.25, chirp_max_passes: int = 12,
+                chirp_max_passes: int = 12,
                 eta_lo: float = 0.3, eta_hi: float = 1.0,
                 amp_points: int = 9, wp_span_MHz: Optional[float] = None,
                 wp_points: int = 25, tg_points: int = 13,
                 tg_lo: float = 0.7, tg_hi: float = 1.3, max_drag_iters: int = 4,
-                window_tg: float = 2.0, n_time: int = 161,
+                n_time: int = 161,
                 span_linewidths: float = 4.0, drag_shift_points: int = 0,
                 contrast_min: float = 0.35,
                 chirp_tol_GHz: float = 1e-4, offset_tol_MHz: float = 0.2,
                 do_time_rabi: bool = True, jobs: int = 0,
-                zero_chirp_frac: float = 0.0,
-                chirp_free_fallback: bool = False,
                 chirp_free_max_frac: float = 0.10,
                 max_span_growths: int = 3, max_wp_points: int = 121,
                 span_growth: str = "railed", max_compound_growths: int = 1,
                 couple_drag: bool = True,
                 drag_decouple_fallback: bool = False,
-                probe_shape: str = "constant", moment_weighting: str = "rabi",
                 post_chirp_points: int = 0,
-                chirp_source: str = "law",
                 ridge_noise_MHz: Optional[float] = None,
                 rabi_table: Optional[Dict[str, Any]] = None,
                 drop_swept_channels: bool = False,
@@ -2428,12 +2025,12 @@ def run_tune_up(config: Dict[str, Any], target_eta: float, *,
                 **map_kw) -> Dict[str, Any]:
     """Run the full tune-up and return an operating-point record.
 
-    ``chirp_source="ridge"`` builds the chirp from the measured ridge itself
-    (:mod:`snail_solver.ridge_chirp`) rather than the ``k2/k4`` truncation: a crossing
-    or a non-converging series no longer costs the chirp. Only a railed ridge, a ridge
-    with no usable row, or an excursion within ``chirp_free_max_frac`` of a
-    half-linewidth leaves the column chirp-free. ``rabi_table`` replays a STORED step
-    1 (ridge mode only), so steps 2-4 can be redone without re-measuring.
+    The chirp is built from the measured ridge itself (:mod:`snail_solver.ridge_chirp`),
+    the only chirp source. A crossing does not cost the chirp.
+    Only a railed ridge, a ridge with no usable row, or an excursion within
+    ``chirp_free_max_frac`` of a half-linewidth leaves the column chirp-free.
+    ``rabi_table`` replays a STORED step 1, so steps 2-4 can be redone without
+    re-measuring.
     ``drop_swept_channels`` drops a DRAG channel whose beat the calibrated chirp
     sweeps inside the skip window, instead of raising when the gate is built; the
     drops are in ``stages.drag_swept_dropped`` and the survivors in the returned
@@ -2442,7 +2039,8 @@ def run_tune_up(config: Dict[str, Any], target_eta: float, *,
     Order, and what is held fixed at each step::
 
         0.  t_g0 = auto_t_g(eta*);  amp_scale := fixed_eta_amp_scale(t_g)  [never free]
-        1.  Rabi, constant probe, chirp OFF, DRAG OFF   -> the shift LAW k2, k4
+        1.  Rabi, gate-shaped probe, chirp OFF, DRAG OFF -> the measured ridge
+        1b. the ridge law (ridge_chirp.law_from_table)  -> delta(|eta|), delta0
         2.  chirp by projecting that law along the pulse -> c_k, wp_offset
         3.  residual offset from a SHAPED chevron with the chirp on
         4.  length via the shaped scan                  -> t_g_ns
@@ -2456,12 +2054,12 @@ def run_tune_up(config: Dict[str, Any], target_eta: float, *,
     ``post_chirp_points``, if nonzero, runs :func:`post_chirp_table` on the result
     (never fatal) and stores it under ``stages.post_chirp``.
 
-    Failed shift laws (``chirp_free_fallback``): a failed law kills the chirp, not
-    the gate -- the bare pulse needs only a length and a carrier (``delta0`` is
-    measured fine, and step 3 measures the rest). ``chirp_free_reason`` separates a
-    real 1.00x (``no_measurable_shift``: excursion <= ``chirp_free_max_frac`` of a
-    half-linewidth) from EXCLUSIONS (``stark_crossing``, ``chirp_not_converged``),
-    which must not be averaged into chirp-gain ratios.
+    A ridge with nothing to chirp along kills the chirp, not the gate -- the bare
+    pulse needs only a length and a carrier (step 3 measures it).
+    ``chirp_free_reason`` separates a real 1.00x (``no_measurable_shift``: excursion
+    <= ``chirp_free_max_frac`` of a half-linewidth) from EXCLUSIONS
+    (``no_usable_ridge``, ``railed_ridge``), which must not be averaged into
+    chirp-gain ratios.
     """
     log = logger or logging.getLogger("tune_up")
     solver = solver or dict(_DEFAULT_SOLVER)
@@ -2472,35 +2070,19 @@ def run_tune_up(config: Dict[str, Any], target_eta: float, *,
     common = dict(eta_lo=eta_lo, eta_hi=eta_hi, amp_points=amp_points,
                   wp_span_MHz=wp_span_MHz, wp_points=wp_points,
                   spec_abs_GHz=spec_abs_GHz, drag_n_pump=drag_n_pump,
-                  window_tg=window_tg, n_time=n_time, jobs=jobs, solver=solver,
+                  n_time=n_time, jobs=jobs, solver=solver,
                   span_linewidths=span_linewidths, contrast_min=contrast_min,
-                  probe_shape=probe_shape, moment_weighting=moment_weighting,
                   max_span_growths=int(max_span_growths),
                   span_growth=str(span_growth),
                   max_compound_growths=int(max_compound_growths),
                   max_wp_points=int(max_wp_points),
-                  # A chirp that does not MOVE is a static detuning: absorb it into
-                  # the carrier rather than routing the column to the fallback.
-                  zero_chirp_frac=(float(zero_chirp_frac) if zero_chirp_frac > 0.0
-                                   else float(chirp_free_max_frac)),
                   logger=log, **map_kw)
 
     # -- 1: the Rabi sweep, measured once ------------------------------------
-    log.info(f"step 1: Rabi ({'SHAPED gate-pulse' if probe_shape != 'constant' else 'constant-probe'}"
-             f" chevron per drive strength), DRAG OFF")
-    # See the docstring for the chirp-free fallback. The excursion |k2 eta^2 + k4
-    # eta^4| vs the half-width separates cleanly (2026-09-22 grid): <= 10% -> residual
-    # 1.0-16.7x the excursion (no signal); > 20% -> 0.21-0.58x (a real law, so an
-    # exclusion, not a 1.00x). A railed ridge has no fit, so its excursion is unknown.
+    log.info("step 1: Rabi (gate-shaped chevron per drive strength), DRAG OFF")
     chirp_free = False
     chirp_free_reason = None
     stark_crossing_eta = None
-    ridge = str(chirp_source) == "ridge"
-    if str(chirp_source) not in ("law", "ridge"):
-        raise ValueError(f"chirp_source={chirp_source!r}: expected 'law' or 'ridge'")
-    if rabi_table is not None and not ridge:
-        raise ValueError("rabi_table replays step 1 for chirp_source='ridge' only: "
-                         "the law path re-derives its verdicts while measuring")
     try:
         if rabi_table is not None:
             log.info("step 1: REPLAYING a stored Rabi table (no chevrons solved)")
@@ -2508,94 +2090,45 @@ def run_tune_up(config: Dict[str, Any], target_eta: float, *,
         else:
             table = rabi_shift_table(config, target_eta, **common)
     except StarkCrossingInSweep as exc:
-        # No trustworthy ridge at eta*: calibrate bare (and DRAG) and EXCLUDE the chirp.
-        if ridge:                    # the ridge law follows a crossing; judged below
-            table = exc.table
-            stark_crossing_eta = exc.crossing_eta
-        elif not chirp_free_fallback:
-            raise
-        else:
-            table = exc.table
-            chirp_free = True
-            chirp_free_reason = "stark_crossing"
-            stark_crossing_eta = exc.crossing_eta
-            log.info(f"step 1: {exc} Calibrating the column WITHOUT a chirp so the "
-                     f"bare and DRAG series survive; the chirp series is EXCLUDED "
-                     f"here, not reported as no-gain.")
+        table = exc.table            # the ridge law follows a crossing; judged below
+        stark_crossing_eta = exc.crossing_eta
     except RabiFitError as exc:
-        if ridge:                    # no law needed; the ridge itself is judged below
-            table = exc.table
-        elif not chirp_free_fallback:
-            raise
-        _fit = ((exc.table or {}).get("fit") or {})
-        _frac = _fit.get("chirp_excursion_frac_linewidth")
-        table = exc.table
-        chirp_free = not ridge
-        if ridge:
-            pass
-        elif _frac is not None and float(_frac) <= float(chirp_free_max_frac):
-            chirp_free_reason = "no_measurable_shift"
-            log.info(
-                f"step 1: no usable shift law ({exc}). The chirp would sweep only "
-                f"{float(_frac):.1%} of a half-linewidth, so there is nothing to "
-                f"chirp: falling back to a CHIRP-FREE calibration -- delta0 sets "
-                f"the carrier, step 3 measures the rest, and the length scan never "
-                f"needed the law.")
-        else:
-            # A real shift the law does not describe: an EXCLUSION, like a crossing,
-            # so the bare and DRAG gates survive. (Offline refits with k6, k8, odd
-            # powers or shorter ranges rescued none of 64 such columns.)
-            chirp_free_reason = "chirp_not_converged"
-            _why = ("the ridge railed, so no shift law was fitted and the excursion "
-                    "is unknown" if _frac is None else
-                    f"the chirp would sweep {float(_frac):.0%} of a half-linewidth "
-                    f"(> --chirp-free-max-frac {chirp_free_max_frac:g}), so there "
-                    f"IS a shift here")
-            log.warning(
-                f"step 1: {exc} Not chirp-free: {_why}. Calibrating the column "
-                f"WITHOUT a chirp so the bare and DRAG series survive; the chirp "
-                f"series is EXCLUDED here, NOT reported as no-gain. To measure a "
-                f"chirp at this column the MEASUREMENT or the LAW has to change "
-                f"(--span-linewidths for a railed ridge, --wp-points/--amp-points "
-                f"for a noisy one, a shorter --eta-hi for a truncated series).")
+        table = exc.table            # a railed ridge: law_from_table judges it below
 
-    # -- 1b: the chirp's law read off the ridge itself (chirp_source="ridge") ----
+    # -- 1b: the chirp's law read off the ridge itself --------------------------
     law = None
-    if ridge:
-        from snail_solver.ridge_chirp import law_from_table
-        _qkw = {"contrast_min": float(contrast_min)}
-        if map_kw.get("leak_max") is not None:
-            _qkw["leak_max"] = float(map_kw["leak_max"])
-        try:
-            law = law_from_table(table, config, target_eta,
-                                 probe_shape=probe_shape,
-                                 moment_weighting=moment_weighting,
-                                 noise_MHz=ridge_noise_MHz, t_g_ns=t_g0, **_qkw)
-        except ValueError as exc:
-            chirp_free, chirp_free_reason = True, "no_usable_ridge"
-            log.warning(f"step 1b: no ridge law ({exc}); calibrating CHIRP-FREE "
-                        f"(an exclusion: nothing measured to chirp along)")
+    from snail_solver.ridge_chirp import law_from_table
+    _qkw = {"contrast_min": float(contrast_min)}
+    if map_kw.get("leak_max") is not None:
+        _qkw["leak_max"] = float(map_kw["leak_max"])
+    try:
+        law = law_from_table(table, config, target_eta,
+                             noise_MHz=ridge_noise_MHz, t_g_ns=t_g0, **_qkw)
+    except ValueError as exc:
+        chirp_free, chirp_free_reason = True, "no_usable_ridge"
+        log.warning(f"step 1b: no ridge law ({exc}); calibrating CHIRP-FREE "
+                    f"(an exclusion: nothing measured to chirp along)")
+    else:
+        if law["railed"]:
+            chirp_free, chirp_free_reason = True, "railed_ridge"
+            log.warning(f"step 1b: {law['n_railed']} ridge row(s) sit on their "
+                        f"scan edge -- not a measurement; calibrating CHIRP-FREE")
+        elif law["excursion_frac_linewidth"] <= float(chirp_free_max_frac):
+            chirp_free, chirp_free_reason = True, "no_measurable_shift"
+            log.info(f"step 1b: the ridge law swings "
+                     f"{law['excursion_MHz']:.3f} MHz at eta*, "
+                     f"{law['excursion_frac_linewidth']:.1%} of a half-linewidth: "
+                     f"nothing to chirp (an honest 1.00x)")
         else:
-            if law["railed"]:
-                chirp_free, chirp_free_reason = True, "railed_ridge"
-                log.warning(f"step 1b: {law['n_railed']} ridge row(s) sit on their "
-                            f"scan edge -- not a measurement; calibrating CHIRP-FREE")
-            elif law["excursion_frac_linewidth"] <= float(chirp_free_max_frac):
-                chirp_free, chirp_free_reason = True, "no_measurable_shift"
-                log.info(f"step 1b: the ridge law swings "
-                         f"{law['excursion_MHz']:.3f} MHz at eta*, "
-                         f"{law['excursion_frac_linewidth']:.1%} of a half-linewidth: "
-                         f"nothing to chirp (an honest 1.00x)")
-            else:
-                chirp_free, chirp_free_reason = False, None
-                log.info(f"step 1b: RIDGE law over {law['n_used']} rows, misfit "
-                         f"{law['resid_MHz']:.4f} MHz (tolerance "
-                         f"{law['noise_MHz']:.4f}), swing {law['excursion_MHz']:.3f} "
-                         f"MHz at eta* = {law['excursion_frac_linewidth']:.0%} of a "
-                         f"half-linewidth"
-                         + (f"; through the crossing at |eta| = "
-                            f"{stark_crossing_eta:.3f}" if stark_crossing_eta
-                            else ""))
+            chirp_free, chirp_free_reason = False, None
+            log.info(f"step 1b: RIDGE law over {law['n_used']} rows, misfit "
+                     f"{law['resid_MHz']:.4f} MHz (tolerance "
+                     f"{law['noise_MHz']:.4f}), swing {law['excursion_MHz']:.3f} "
+                     f"MHz at eta* = {law['excursion_frac_linewidth']:.0%} of a "
+                     f"half-linewidth"
+                     + (f"; through the crossing at |eta| = "
+                        f"{stark_crossing_eta:.3f}" if stark_crossing_eta
+                        else ""))
 
     if law is not None and "delta_MHz" not in table:
         # load_npz_rabi strips the old fit, so a replayed table has no ridge: put
@@ -2613,18 +2146,16 @@ def run_tune_up(config: Dict[str, Any], target_eta: float, *,
         if chirp_free:
             # No law, no chirp; delta0 is still the static carrier retune. The
             # neutral keys let every downstream reader work unchanged.
-            static = (float(law["delta0"]) if law is not None else
-                      float((table.get("fit") or {}).get("delta0", 0.0))) * 1e-3
+            static = (float(law["delta0"]) if law is not None else 0.0) * 1e-3
             return {"coeffs_GHz": [], "chirp_free": True, "mean_shift_GHz": static,
-                    "quartic_fraction": 0.0, "rel_diff": 0.0,
-                    "perturbative_ok": True, "extrapolation_ratio": 1.0,
+                    "rel_diff": 0.0, "extrapolation_ratio": 1.0,
                     "measured_eta_max": float(target_eta),
                     "target_eta": float(target_eta), "degree": int(chirp_degree),
                     "stark_mean_GHz": 0.0, "static_GHz": static}
         kw = dict(carrier_extra_GHz=last_residual_GHz,
                   degree=chirp_degree, drag_beat_GHz=drag_beat_GHz,
                   drag_n_pump=drag_n_pump, drag_channels=drag_channels, t_g=t_g,
-                  shape=_shape_kind, shape_kw=_shape_kw, quartic_warn=quartic_warn,
+                  shape=_shape_kind, shape_kw=_shape_kw,
                   max_iters=int(chirp_max_passes), ridge_law=law)
         try:
             return chirp_from_measured_shift(
@@ -2649,7 +2180,7 @@ def run_tune_up(config: Dict[str, Any], target_eta: float, *,
     def shaped_residual(t_g: float, chirp, wp_offset: float) -> float:
         """Residual offset of the ASSEMBLED gate: shaped pulse, chirp and DRAG on.
 
-        The one place the real pulse can disagree with the constant-probe law. The
+        The one place the real pulse can disagree with the measured ridge. The
         span is sized in linewidths, like the Rabi rows.
         """
         from snail_solver import find_stark_resonance as FSR
@@ -2726,8 +2257,7 @@ def run_tune_up(config: Dict[str, Any], target_eta: float, *,
         wp_offset = float(proj["mean_shift_GHz"])
         msg = (f"  chirp {['%+.6f' % c for c in chirp]} GHz, "
                f"wp_offset={wp_offset * 1e3:+.3f} MHz "
-               f"(quartic {proj['quartic_fraction']:.2f} of quadratic, "
-               f"rel_diff vs pure-|eta|^2 seed {proj['rel_diff']:.3f}")
+               f"(rel_diff vs pure-|eta|^2 seed {proj['rel_diff']:.3f}")
         if "drag_delta_frac" in proj:
             msg += (f"; DRAG adds {100 * proj['drag_delta_frac']:+.2f}% of the shift, "
                     f"min|Delta(t)|={proj['min_abs_detuning_GHz'] * 1e3:.2f} MHz, "
@@ -2737,22 +2267,12 @@ def run_tune_up(config: Dict[str, Any], target_eta: float, *,
         if xr > 1.15:
             log.info(f"  WARNING: target_eta={target_eta:.2f} is {xr:.2f}x the "
                      f"largest |eta|={proj['measured_eta_max']:.2f} the Rabi sweep "
-                     f"measured -- the chirp near the pulse peak is a quartic "
-                     f"EXTRAPOLATION past the fitted window, in the same "
+                     f"measured -- the chirp near the pulse peak is HELD at the "
+                     f"last measured row, in the same "
                      f"majority-nonlinear regime where the diagnostic chevron "
                      f"itself stops being trustworthy. Treat it as a candidate, "
                      f"not a calibration, until checked against the gate's own "
                      f"performance (chirp_ablation below, or calibration_map).")
-        if not proj["perturbative_ok"]:
-            log.info(f"  WARNING: quartic_fraction={proj['quartic_fraction']:.2f} "
-                     f">= {quartic_warn} at target_eta={target_eta:.2f} -- the "
-                     f"eta^2 + eta^4 Stark law is not converging (the 'correction' "
-                     f"term is not small next to the leading one), so the unmeasured "
-                     f"eta^6 term is plausibly of the same order and this law carries "
-                     f"little information about delta(target_eta). Not raised (this "
-                     f"pipeline reports, it doesn't refuse), but treat the chirp as a "
-                     f"candidate -- check stages.rabi's stability warning too, since "
-                     f"this number is computed FROM the same fit.")
 
         # -- 3: what the assembled gate still wants ---------------------------
         residual_GHz = shaped_residual(t_g, chirp, wp_offset)
@@ -2907,7 +2427,7 @@ def run_tune_up(config: Dict[str, Any], target_eta: float, *,
             log.info("  WARNING: the measured DRAG shift disagrees with the "
                      "quadrature model by more than 50%. DRAG is moving this "
                      "resonance by some route other than simply adding drive, so the "
-                     "chirp -- which is built from the DRAG-blind constant probe -- "
+                     "chirp -- which is built from the DRAG-off Rabi ridge -- "
                      "does not account for it. Run drag_shift_table to get the "
                      "scaling with |eta|; an exponent far from 4 identifies it.")
         if drag_shift_points:
@@ -2981,7 +2501,7 @@ def run_tune_up(config: Dict[str, Any], target_eta: float, *,
         "chirp_free": bool(chirp_free),
         "chirp_free_reason": chirp_free_reason,
         "stark_crossing_eta": stark_crossing_eta,
-        "chirp_source": str(chirp_source),
+        "chirp_source": "ridge",          # a record label; there is no other source
         # True when the coupled fixed point diverged and DRAG fell back to decoupled.
         "drag_decoupled": bool(drag_decoupled),
         "drag_decoupled_min_abs_detuning_GHz": (min(drag_decoupled)
@@ -2997,8 +2517,8 @@ def run_tune_up(config: Dict[str, Any], target_eta: float, *,
         try:
             stages["post_chirp"] = post_chirp_table(
                 config, record, amp_points=int(post_chirp_points),
-                rabi_table=table, chirp_degree=chirp_degree, jobs=jobs,
-                solver=solver, logger=log)
+                rabi_table=table, ridge_law=law, chirp_degree=chirp_degree,
+                jobs=jobs, solver=solver, logger=log)
         except Exception as exc:                              # never fatal: it is a check
             log.info(f"  post-chirp validation skipped: {exc}")
 
@@ -3060,7 +2580,6 @@ def main() -> None:
 
     from snail_solver.h5_io import (attach_figures, is_hdf5, load_doc, save_doc,
                                     split_address)
-    from snail_solver.stark_chirp import MOMENT_WEIGHTINGS
 
     ap = argparse.ArgumentParser(
         prog="python -m snail_solver.tune_up", description=__doc__,
@@ -3109,19 +2628,13 @@ def main() -> None:
                     help="Legendre truncation for the chirp (in u). delta(u) is a "
                          "polynomial in cos(pi u/2), not in u, so every degree "
                          "truncates; 8 leaves ~0.7%% peak error on a Hann")
-    ap.add_argument("--quartic-warn", type=float, default=0.25,
-                    help="warn (never raise) when the quartic term is this fraction "
-                         "of the quadratic at target_eta")
-    ap.add_argument("--window-tg", type=float, default=2.0,
-                    help="chevron time window in units of each row's own "
-                         "nominal_t_g(|eta|) (2 swaps per unit at constant drive)")
     ap.add_argument("--n-time", type=int, default=161,
                     help="chevron readout times (one solve covers all of them)")
     ap.add_argument("--eta-lo", type=float, default=0.3,
                     help="Rabi amplitude window, as a fraction of --target-eta")
     ap.add_argument("--eta-hi", type=float, default=1.0,
-                    help="the pulse never exceeds its peak, so sampling above 1.0 is "
-                         "extrapolation into where a constant probe misbehaves")
+                    help="the pulse never exceeds its peak, so there is nothing to "
+                         "measure above 1.0")
     ap.add_argument("--contrast-min", type=float, default=0.35,
                     help="drop chevrons with less contrast than this (leakage "
                          "outpacing the exchange leaves no resonance)")
@@ -3145,26 +2658,10 @@ def main() -> None:
                     help="length-scan window high edge, as a fraction of t_g0; widen "
                          "when the scan rails [1.3]")
     ap.add_argument("--max-drag-iters", type=int, default=4)
-    ap.add_argument("--probe-shape", choices=("constant", "gate"), default="constant",
-                    help="step 1's probe. 'constant' measures the law POINTWISE with a "
-                         "flat pump. 'gate' plays the gate envelope at each PEAK |eta|: "
-                         "~50x less leakage and no extrapolation; its moment-weighted "
-                         "rungs are deconvolved to a pointwise k2/k4 "
-                         "(stark_chirp.stark_moments)")
     ap.add_argument("--chirp-max-passes", type=int, default=12,
                     help="passes for the chirp<->DRAG FIXED POINT [12] (not the outer "
                          "--max-drag-iters loop). Tolerance is 1e-12 GHz, so strong "
                          "drive can need 20-80 passes")
-    ap.add_argument("--moment-weighting", choices=MOMENT_WEIGHTINGS,
-                    default="rabi",
-                    help="what a shaped rung's chevron centre averages. 'rabi' "
-                         "[default] weights by sin(theta(t)), the accumulated Rabi "
-                         "angle (derived). 'coupling' and 'uniform' are kept for "
-                         "comparison; they overestimate k2 by 19%% and 2.1x")
-    ap.add_argument("--cross-check-moments", action="store_true",
-                    help="measure the law with BOTH probes at --target-eta (keep it "
-                         "weak, <~ 0.5) and report which moment weighting reproduces "
-                         "the constant probe's k2. Solves and exits")
     ap.add_argument("--skip-time-rabi", action="store_true")
     ap.add_argument("--coupler-levels", type=int, default=None)
     ap.add_argument("--jobs", type=int, default=0)
@@ -3246,23 +2743,6 @@ def main() -> None:
         print(f"device={args.device}  target_eta={args.target_eta}  "
               f"jobs={FSR._resolve_jobs(args.jobs)}{' GPU' if args.gpu else ''}")
 
-        if args.cross_check_moments:
-            out = cross_check_probe_moments(
-                config, args.target_eta, eta_lo=args.eta_lo, eta_hi=args.eta_hi,
-                amp_points=args.amp_points, wp_points=args.wp_points,
-                wp_span_MHz=args.wp_span_MHz, span_linewidths=args.span_linewidths,
-                n_time=args.n_time, window_tg=args.window_tg,
-                contrast_min=args.contrast_min, jobs=args.jobs,
-                spec_abs_GHz=args.spec_abs_GHz, logger=logger)
-            print(f"\nbest moment weighting: {out['best']!r}")
-            for w, v in out["shaped"].items():
-                print(f"  {w:9s} M2={v['M2']:.4f} M4={v['M4']:.4f}  "
-                      f"k2={v['k2']:+.4f} ({100 * v['k2_rel_err']:+.1f}%)  "
-                      f"k4={v['k4']:+.4f} ({100 * v['k4_rel_err']:+.1f}%)")
-            print(f"  constant  k2={out['constant']['k2']:+.4f} "
-                  f"k4={out['constant']['k4']:+.4f}  <- reference")
-            return
-
         if args.drag_auto:
             # Audited at the NOMINAL length; verdicts move with t_g, the ranking does not.
             from snail_solver.spectator_audit import (print_channel_audit,
@@ -3288,14 +2768,12 @@ def main() -> None:
                 drag_n_pump=args.drag_n_pump,
                 drag_channels=_cli_channels,
                 spec_abs_GHz=args.spec_abs_GHz,
-                chirp_degree=args.chirp_degree, quartic_warn=args.quartic_warn,
-                window_tg=args.window_tg, n_time=args.n_time,
+                chirp_degree=args.chirp_degree,
+                n_time=args.n_time,
                 span_linewidths=args.span_linewidths,
                 drag_shift_points=args.drag_shift_points,
                 eta_lo=args.eta_lo, eta_hi=args.eta_hi, amp_points=args.amp_points,
                 contrast_min=args.contrast_min,
-                probe_shape=args.probe_shape,
-                moment_weighting=args.moment_weighting,
                 chirp_max_passes=args.chirp_max_passes,
                 wp_span_MHz=args.wp_span_MHz, wp_points=args.wp_points,
                 tg_points=args.tg_points, tg_lo=args.tg_lo, tg_hi=args.tg_hi,
@@ -3360,7 +2838,8 @@ def main() -> None:
     if args.plot_ridge:
         figs["chirp_ridge"] = plot_chirp_ridge(
             out["stages"]["rabi"], out["stages"]["chirp"], rec["wp_offset_GHz"],
-            rec["t_g_ns"], args.plot_ridge)
+            rec["t_g_ns"], args.plot_ridge,
+            ridge_law=out["stages"].get("ridge_law"))
         print(f"  wrote {figs['chirp_ridge']}")
 
     if args.plot_post_chirp:

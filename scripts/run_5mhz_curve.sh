@@ -22,10 +22,9 @@
 #   A subharmonic          g = 30.4 MHz   det = -+2 delta          zero at delta = 0
 #   A |1>-><2> subharmonic g = 43.0 MHz   det = 2(delta + 60 MHz)  zero at delta = -60
 #
-# DRAG is perturbative in g/Delta, so it cannot be valid at either. Columns OUTSIDE
-# +-10 MHz of those two points are solved with --force; the nine inside run unforced
-# so they record an explicit NonPerturbativeChannel row and the plot marks the
-# exclusion instead of silently missing the points.
+# DRAG is perturbative in g/Delta, so it cannot be valid at either. The nine columns
+# within +-10 MHz of those two points run as their own set; every column is
+# calibrated, and those carry the audit_nonperturbative flag.
 #
 # Order is eta=1.3 A, eta=1.3 B, eta=1.5 A, eta=1.5 B, so a complete three-series
 # comparison at 1.3 lands first and the job stays useful if it is stopped early.
@@ -51,12 +50,12 @@ PASSES=${PASSES:-"A B"}
 FORCED='-0.16:-0.075:18,-0.045:-0.015:7,0.015:0.16:30'      # 55 columns
 UNFORCED='-0.07:-0.05:5,-0.01:-0.005:2,0.005:0.01:2'        #  9 columns
 
-COMMON=(--device "$DEVICE" --branch above --probe-shape gate
+COMMON=(--device "$DEVICE" --branch above
         --coupler-levels "$LEVELS" --amp-points "$AMP"
         --wp-points 15 --tg-points 9
         --chirp-max-passes 200 --max-drag-iters 12
         --t1-us 50 --t2-us 50
-        --chirp-free-fallback --drag-decouple-fallback
+        --drag-decouple-fallback
         --column-workers "$WORKERS" --jobs "$JOBS")
 
 # pass name -> extra flags. Pass A carries --envelope-m 3 (see header).
@@ -68,8 +67,8 @@ pass_flags() {
     esac
 }
 
-run_one() {                                   # run_one PASS ETA SETNAME OFFSETS [--force]
-    local pass="$1" eta="$2" setname="$3" offs="$4" force="${5:-}"
+run_one() {                                   # run_one PASS ETA SETNAME OFFSETS
+    local pass="$1" eta="$2" setname="$3" offs="$4"
     local dir="$OUT/pass${pass}_$([ "$pass" = A ] && echo nodrag || echo drag)"
     local tag="eta$(printf '%g' "$eta" | tr '.' 'p')_${setname}"
     mkdir -p "$dir"
@@ -80,10 +79,10 @@ run_one() {                                   # run_one PASS ETA SETNAME OFFSETS
         echo "[$(date +%H:%M:%S)] skip $pass/$tag (already finished)"
         return 0
     fi
-    echo "[$(date +%H:%M:%S)] start pass $pass  eta=$eta  $setname  ${force:-(no force)}"
+    echo "[$(date +%H:%M:%S)] start pass $pass  eta=$eta  $setname"
     # shellcheck disable=SC2046,SC2086
     "$PY" -m snail_solver.subharmonic_gate_scan "${COMMON[@]}" $(pass_flags "$pass") \
-        --offsets="$offs" --target-eta "$eta" $force \
+        --offsets="$offs" --target-eta "$eta" \
         --outdir "$dir" --out "$dir/$tag.h5" \
         --log "$dir/$tag.log" --plot "$dir/$tag.png"
     rc=$?
@@ -97,7 +96,7 @@ echo "[$(date +%H:%M:%S)] 5 MHz curve -> $OUT  (amp-points=$AMP, ${WORKERS}x${JO
 
 for eta in $ETAS; do
     for pass in $PASSES; do
-        run_one "$pass" "$eta" forced   "$FORCED"   --force
+        run_one "$pass" "$eta" forced   "$FORCED"
         run_one "$pass" "$eta" excluded "$UNFORCED"
     done
 done

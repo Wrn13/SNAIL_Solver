@@ -1,28 +1,21 @@
-"""Flag the columns whose chirp was never measured, from the laws already stored.
+"""Flag the chirp-free columns whose chirp was never measured, from the stored verdicts.
 
-    backfill_chirp_exclusions.py RUNDIR [--max-frac 0.10] [--suffix _flagged]
+    backfill_chirp_exclusions.py RUNDIR [--passes NAME,...] [--suffix _flagged]
 
 A column can carry no chirp for two reasons that look identical in the output and
 demand opposite treatment:
 
-  * NO SHIFT TO CHIRP -- the law's excursion across the pulse is a negligible
-    fraction of the resonance half-width. `chirp == bare` is a RESULT (gain 1.00x).
-  * a chirp COULD NOT BE MEASURED -- the ridge fit failed while the law still swept
-    a real fraction of a half-width, or the ridge railed and no law was fitted.
-    `chirp == bare` is an ARTEFACT; averaging it in at 1.00x drags the chirp's
-    benefit down exactly where the chirp does the most work.
+  * NO SHIFT TO CHIRP -- the measured ridge swings a negligible fraction of the
+    resonance half-width (``no_measurable_shift``). `chirp == bare` is a RESULT.
+  * a chirp COULD NOT BE MEASURED -- the ridge railed or had no usable row
+    (``railed_ridge`` / ``no_usable_ridge``). `chirp == bare` is an ARTEFACT;
+    averaging it in at 1.00x drags the chirp's benefit down exactly where the chirp
+    does the most work.
 
-(2026-09-22 grid, eta = 1.3: 14 of 61 columns were of the second kind; excluding them
-moves the chirp gain from geomean 1.610x / median 1.19x to 1.855x / 1.85x.)
-
-The discriminator is the excursion |k2 eta*^2 + k4 eta*^4| against the half-width
-1/(2 t_g). Over the 31 chirp-free columns the populations separate cleanly: below
-10% the fit residual is 1.0-16.7x the excursion (no signal), above 20% it is
-0.21-0.58x (a real law that merely missed r2_min).
-
-NO SOLVES: everything is read from the per-column JSONs (the rejected law is stored
-even when unused). Flagged copies are written beside the curves files, never in place.
-`chirp_excluded` is what paired_gain_table.py and plot_drag_curves.py read.
+Each column recorded its own verdict (``operating_point.chirp_free_reason``) when it
+ran; this maps it onto the three classes, adds the coupler-occupation flag, and writes
+flagged copies beside the curves files, never in place. `chirp_excluded` is what
+paired_gain_table.py and plot_drag_curves.py read. NO SOLVES.
 """
 import argparse
 import glob
@@ -41,20 +34,12 @@ N_COUPLER_SEVERE = 0.5
 
 
 def excursion_frac(col):
-    """|k2 eta^2 + k4 eta^4| / (1/(2 t_g)), or None when no law was stored.
-
-    A railed ridge raises before `fit_shift_curve`, so it has no k2/k4. An unknown
-    excursion is not a small one: such columns never count as legitimately chirp-free.
-    """
+    """The ridge's swing over the half-width 1/(2 t_g), or None when not stored."""
     op = col.get("operating_point") or {}
-    ch = col.get("chirp") or {}
-    k2, k4, t_g = ch.get("k2"), ch.get("k4"), op.get("t_g_ns")
-    eta = col.get("target_eta")
-    if k2 is None or k4 is None or not t_g or eta is None:
+    exc, t_g = (col.get("chirp") or {}).get("excursion_MHz"), op.get("t_g_ns")
+    if exc is None or not t_g:
         return None
-    eta = float(eta)
-    exc = abs(float(k2) * eta ** 2 + float(k4) * eta ** 4)
-    return exc / (1e3 / (2.0 * float(t_g)))
+    return abs(float(exc)) / (1e3 / (2.0 * float(t_g)))
 
 
 def _key(r):
@@ -62,11 +47,7 @@ def _key(r):
 
 
 #: curves file -> the pass directory it was built from. A pass not on disk is skipped.
-PASSES = {"curves_nodrag": "passA_nodrag",
-          "curves_drag": "passB_drag",
-          "curves_subharmleak": "passC_subharmleak",
-          # chirp_source="ridge" (ridge_chirp): a law read off the ridge itself
-          "curves_nodrag_ridge": "passA_ridge",
+PASSES = {"curves_nodrag_ridge": "passA_ridge",
           "curves_subharmleak_ridge": "passC_ridge",
           # the ridge run with the 9 tracked columns re-solved (same pass dirs)
           "curves_nodrag_ridge_tracked": "passA_ridge",
@@ -75,7 +56,7 @@ PASSES = {"curves_nodrag": "passA_nodrag",
           "curves_nodrag_fine": "passA_fine",
           "curves_subharmleak_fine": "passC_fine"}
 
-#: A ridge-law column records its own verdict; map it onto the three classes.
+#: Each column records its own verdict; map it onto the three classes.
 RIDGE_REASON = {"no_measurable_shift": LEGIT,
                 "railed_ridge": RAILED,
                 "no_usable_ridge": UNMEASURABLE}
@@ -105,7 +86,7 @@ def coupler_load(rundir, passes=None):
     return out
 
 
-def classify(rundir, max_frac, passes=None):
+def classify(rundir, passes=None):
     """{(eta, delta_mhz): (reason, frac)} for every CHIRP-FREE column in the run."""
     out = {}
     for col in _columns(rundir, passes):
@@ -114,15 +95,7 @@ def classify(rundir, max_frac, passes=None):
             continue
         key = _key(col)
         frac = excursion_frac(col)
-        if op.get("chirp_source") == "ridge":
-            # no k2/k4: the ridge law judged its own excursion when it ran
-            reason = RIDGE_REASON.get(op.get("chirp_free_reason"), UNMEASURABLE)
-        elif frac is None:
-            reason = RAILED
-        elif frac <= max_frac:
-            reason = LEGIT
-        else:
-            reason = UNMEASURABLE
+        reason = RIDGE_REASON.get(op.get("chirp_free_reason"), UNMEASURABLE)
         # Every pass holds the column; any one failing to measure a chirp is enough.
         prev = out.get(key)
         if prev is None or (prev[0] == LEGIT and reason != LEGIT):
@@ -158,9 +131,6 @@ def main():
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("rundir")
-    ap.add_argument("--max-frac", type=float, default=0.10,
-                    help="largest excursion, as a fraction of the half-width "
-                         "1/(2 t_g), that counts as genuinely chirp-free [0.10]")
     ap.add_argument("--suffix", default="_flagged",
                     help="written beside each curves file [_flagged]")
     ap.add_argument("--n-coupler-severe", type=float, default=N_COUPLER_SEVERE,
@@ -169,22 +139,20 @@ def main():
                          f"1-F reads too good [{N_COUPLER_SEVERE:g}]")
     ap.add_argument("--passes", default=None,
                     help="comma list of curves names to judge and flag (default: "
-                         "all). Keep a ridge run apart from the law runs: their "
-                         "chirp-free verdicts must not mix")
+                         "all)")
     args = ap.parse_args()
     passes = (None if not args.passes
               else [n for n in args.passes.split(",") if n])
 
-    cls = classify(args.rundir, args.max_frac, passes)
+    cls = classify(args.rundir, passes)
     load = coupler_load(args.rundir, passes)
     if not cls:
         raise SystemExit(f"no chirp-free columns found under {args.rundir}")
 
-    print(f"chirp-free columns found: {len(cls)}  (threshold {args.max_frac:.0%} "
-          f"of a half-linewidth)")
+    print(f"chirp-free columns found: {len(cls)}")
     for reason, label in ((LEGIT, "genuinely chirp-free -> keep at 1.00x"),
                           (UNMEASURABLE, "chirp existed, not measured -> EXCLUDE"),
-                          (RAILED, "ridge railed, no law at all -> EXCLUDE")):
+                          (RAILED, "ridge railed -> EXCLUDE")):
         hits = sorted((k[0], k[1], v[1]) for k, v in cls.items() if v[0] == reason)
         if not hits:
             continue

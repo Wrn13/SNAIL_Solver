@@ -47,12 +47,12 @@ PASSC_OFFSETS=${PASSC_OFFSETS:-'-0.19:0.16:71'}                  # 71 columns
 
 # Same physics as scripts/run_5mhz_curve.sh, so the fill is comparable to what it
 # fills; --keep-origin so delta = 0 is a column.
-COMMON=(--device "$DEVICE" --branch above --probe-shape gate
+COMMON=(--device "$DEVICE" --branch above
         --coupler-levels "$LEVELS" --amp-points "$AMP"
         --wp-points 15 --tg-points 9
         --chirp-max-passes 200 --max-drag-iters 12
         --t1-us 50 --t2-us 50
-        --chirp-free-fallback --drag-decouple-fallback
+        --drag-decouple-fallback
         --keep-origin --target-eta "$ETA"
         --column-workers "$WORKERS" --jobs "$JOBS")
 

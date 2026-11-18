@@ -39,13 +39,13 @@ PASSES=${PASSES:-"A C"}
 OFFSETS=${OFFSETS:-'-0.25:0.25:501'}
 RESIDUAL_CAP=${RESIDUAL_CAP:-1}
 
-COMMON=(--device "$DEVICE" --branch above --probe-shape gate
+COMMON=(--device "$DEVICE" --branch above
         --coupler-levels "$LEVELS" --amp-points "$AMP"
         --wp-points "$WP_POINTS" --tg-points 9
         --chirp-max-passes 200 --max-drag-iters 12
         --t1-us 50 --t2-us 50
-        --chirp-free-fallback --drag-decouple-fallback
-        --keep-origin --target-eta "$ETA" --chirp-source ridge
+        --drag-decouple-fallback
+        --keep-origin --target-eta "$ETA"
         --residual-cap "$RESIDUAL_CAP"
         --shard "$SHARD/$NSHARDS"
         --column-workers "$WORKERS" --jobs "$JOBS")

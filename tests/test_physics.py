@@ -50,6 +50,26 @@ def _cfg(**over):
     return cfg
 
 
+def _poly_ridge_law(fit, eta_max=8.0, n=20001):
+    """A ridge law (``ridge_chirp`` schema) sampling ``delta0 + k2|eta|^2 + k4|eta|^4``.
+
+    Nodes uniform in |eta|^2, where the law interpolates linearly: exact for k2, and
+    within ~1e-6 k4 MHz for k4. Lets the projection tests keep their closed forms now
+    that the measured ridge is the only chirp source.
+    """
+    e = np.sqrt(np.linspace(0.0, eta_max ** 2, n))
+    k2, k4 = float(fit.get("k2", 0.0)), float(fit.get("k4", 0.0))
+    return {"nodes_eta": e.tolist(), "delta_MHz": (k2 * e ** 2 + k4 * e ** 4).tolist(),
+            "delta0": float(fit.get("delta0", 0.0))}
+
+
+def _cfms(table, *args, **kw):
+    """`chirp_from_measured_shift` with the fixture's polynomial as its ridge law."""
+    from snail_solver import tune_up
+    kw.setdefault("ridge_law", _poly_ridge_law(table["fit"]))
+    return tune_up.chirp_from_measured_shift(table, *args, **kw)
+
+
 class TestBeatConventions(unittest.TestCase):
     """The spectator beat must measure to the nearer collision, either side of w_b."""
 
@@ -1974,7 +1994,7 @@ class TestTuneUpRecursiveDrag(unittest.TestCase):
         """`sqrt(amp^2 + q^2)` equals `|amp - i q|` only because a first-order
         correction is purely imaginary -- so at one channel the rewrite must be a
         pure refactor, and beyond it the old formula was simply the wrong norm."""
-        from snail_solver.tune_up import chirp_from_measured_shift
+        chirp_from_measured_shift = _cfms
         for beat, k in [(0.30, 1), (0.05, 1), (0.05, 2), (0.30, 0)]:
             with self.subTest(beat=beat, k=k):
                 got = chirp_from_measured_shift(
@@ -1985,12 +2005,13 @@ class TestTuneUpRecursiveDrag(unittest.TestCase):
                 carrier = self._table()["fit"]["delta0"] * 1e-3
                 want = self._old_implementation(self._table(), 1.8, 8,
                                                 beat - k * carrier, k, self.T_G)
-                np.testing.assert_allclose(got, want,
-                                           rtol=1e-11, atol=1e-16)
+                # the ridge law samples the quartic (linear in |eta|^2 between
+                # nodes), so it matches the closed form to ~1e-6, not to round-off
+                np.testing.assert_allclose(got, want, rtol=1e-5, atol=1e-12)
 
     def test_channels_and_the_scalar_shorthand_agree(self):
         from snail_solver.envelope import DragChannel
-        from snail_solver.tune_up import chirp_from_measured_shift
+        chirp_from_measured_shift = _cfms
         kw = dict(degree=8, t_g=self.T_G)
         a = chirp_from_measured_shift(self._table(), 1.8, drag_beat_GHz=0.30,
                                       drag_n_pump=1, **kw)
@@ -2000,7 +2021,7 @@ class TestTuneUpRecursiveDrag(unittest.TestCase):
 
     def test_multi_channel_reports_every_beat(self):
         from snail_solver.envelope import DragChannel
-        from snail_solver.tune_up import chirp_from_measured_shift
+        chirp_from_measured_shift = _cfms
         out = chirp_from_measured_shift(
             self._table(), 1.8, degree=8, t_g=self.T_G,
             drag_channels=[DragChannel(0.30), DragChannel(-0.22),
@@ -2013,7 +2034,7 @@ class TestTuneUpRecursiveDrag(unittest.TestCase):
         self.assertTrue(np.isfinite(out["drag_delta_frac"]))
 
     def test_drag_off_is_unaffected_by_a_channel_list(self):
-        from snail_solver.tune_up import chirp_from_measured_shift
+        chirp_from_measured_shift = _cfms
         kw = dict(degree=8, t_g=self.T_G)
         off = chirp_from_measured_shift(self._table(), 1.8, **kw)
         for empty in (None, [], ()):
@@ -2026,7 +2047,7 @@ class TestTuneUpRecursiveDrag(unittest.TestCase):
 
     def test_t_g_is_still_required_with_channels(self):
         from snail_solver.envelope import DragChannel
-        from snail_solver.tune_up import chirp_from_measured_shift
+        chirp_from_measured_shift = _cfms
         with self.assertRaises(ValueError):
             chirp_from_measured_shift(self._table(), 1.8, degree=8,
                                       drag_channels=[DragChannel(0.30)])
@@ -2034,7 +2055,7 @@ class TestTuneUpRecursiveDrag(unittest.TestCase):
     def test_recursion_breaks_length_independence_harder(self):
         """DRAG-off the chirp is t_g-independent; each nested order adds a 1/t_g."""
         from snail_solver.envelope import DragChannel
-        from snail_solver.tune_up import chirp_from_measured_shift
+        chirp_from_measured_shift = _cfms
 
         def coeffs(t_g, chs):
             return chirp_from_measured_shift(self._table(), 1.8, degree=8, t_g=t_g,
@@ -2119,7 +2140,7 @@ class TestTheChirpFitSeesTheRealPulseShape(unittest.TestCase):
         not a correction.
         """
         from snail_solver.envelope import DragChannel
-        from snail_solver.tune_up import chirp_from_measured_shift
+        chirp_from_measured_shift = _cfms
         kw = dict(degree=8, t_g=self.T_G, shape="sine_power",
                   shape_kw=self.SHAPE_KW)
         off = np.asarray(chirp_from_measured_shift(self._table(), 1.8,
@@ -2144,7 +2165,7 @@ class TestTheChirpFitSeesTheRealPulseShape(unittest.TestCase):
         """
         from numpy.polynomial import legendre as L
         from snail_solver.envelope import DragChannel
-        from snail_solver.tune_up import chirp_from_measured_shift
+        chirp_from_measured_shift = _cfms
         rise_frac = 0.3
         out = chirp_from_measured_shift(
             self._table(), 1.8, degree=8, t_g=self.T_G, shape="sine_power",
@@ -2353,87 +2374,6 @@ class TestTuneUpAlgebra(unittest.TestCase):
                                    msg=f"frac={frac}")
 
 
-class TestTuneUpShiftFit(unittest.TestCase):
-    """delta(|eta|) = delta0 + k2|eta|^2 + k4|eta|^4, split into static + Stark.
-
-    The split is the physics: delta0 survives at zero drive (static dressing, a pure
-    carrier retune) while k2/k4 vary along the pulse and are the only part a chirp can
-    track. Charging a static offset to the Stark terms inflates them and yields a
-    confident, wrong chirp.
-    """
-
-    def test_recovers_known_coefficients(self):
-        from snail_solver.tune_up import fit_shift_curve
-        eta = np.linspace(0.5, 2.2, 11)
-        d0, k2, k4 = -0.7, -0.85, 0.11
-        fit = fit_shift_curve(eta, d0 + k2 * eta ** 2 + k4 * eta ** 4)
-        self.assertAlmostEqual(fit["delta0"], d0, places=9)
-        self.assertAlmostEqual(fit["k2"], k2, places=9)
-        self.assertAlmostEqual(fit["k4"], k4, places=9)
-        self.assertAlmostEqual(fit["r2"], 1.0, places=12)
-
-    def test_static_offset_is_not_charged_to_the_stark_terms(self):
-        """A purely static ridge must come back as delta0, with NO Stark shift.
-
-        This is the evan_device case: the ridge sits near -0.7 MHz and barely moves
-        with drive. Pinning the origin instead would report a large fake k2.
-        """
-        from snail_solver.tune_up import fit_shift_curve
-        eta = np.linspace(0.7, 2.3, 9)
-        fit = fit_shift_curve(eta, np.full(eta.size, -0.7))
-        self.assertAlmostEqual(fit["delta0"], -0.7, places=8)
-        self.assertLess(abs(fit["k2"]), 1e-8)
-        self.assertLess(fit["stark_span_MHz"], 1e-8)
-
-        pinned = fit_shift_curve(eta, np.full(eta.size, -0.7), fit_static=False)
-        self.assertGreater(abs(pinned["k2"]), 0.05)      # the fake shift, quantified
-
-    def test_nans_are_dropped_not_propagated(self):
-        from snail_solver.tune_up import fit_shift_curve
-        eta = np.linspace(0.5, 2.2, 11)
-        y = -0.85 * eta ** 2
-        y[3] = np.nan                                    # one railed/failed row
-        fit = fit_shift_curve(eta, y)
-        self.assertEqual(fit["n_used"], 10)
-        self.assertAlmostEqual(fit["k2"], -0.85, places=8)
-        self.assertLess(abs(fit["delta0"]), 1e-8)
-
-    def test_stark_span_measures_the_drive_dependence(self):
-        """stark_span is what the chirp is built from, so it must exclude delta0."""
-        from snail_solver.tune_up import fit_shift_curve
-        eta = np.linspace(1.0, 2.0, 9)
-        fit = fit_shift_curve(eta, 5.0 - 0.5 * eta ** 2)
-        self.assertAlmostEqual(fit["stark_span_MHz"], 0.5 * (2.0 ** 2 - 1.0 ** 2),
-                               places=8)
-
-    def test_too_few_rows_raises(self):
-        from snail_solver.tune_up import fit_shift_curve
-        with self.assertRaises(ValueError):
-            fit_shift_curve(np.array([1.0, 2.0, 3.0]), np.array([1.0, 4.0, 9.0]))
-
-    def test_one_wild_row_is_dropped_not_averaged_in(self):
-        """A leaking chevron must be excluded, not merely down-weighted.
-
-        `rabi_shift_table` NaNs any row below the contrast floor; this pins the
-        consequence, which is that the surviving rows alone set k2 and k4. Measured on
-        evan_device one such row (contrast 0.215) sat 14 MHz from both its neighbours
-        and, left in, dragged r2 to 0.345.
-        """
-        from snail_solver.tune_up import fit_shift_curve
-        eta = np.array([0.7, 1.1, 1.5, 1.9, 2.3])
-        clean = -0.7 - 0.3 * eta ** 2
-        wild = clean.copy()
-        wild[3] = -14.0                                  # the leaking row
-        poisoned = fit_shift_curve(eta, wild)
-        dropped = wild.copy()
-        dropped[3] = np.nan
-        rescued = fit_shift_curve(eta, dropped)
-        self.assertLess(poisoned["r2"], 0.9)             # the guard would fire
-        self.assertGreater(rescued["r2"], 0.999)
-        self.assertAlmostEqual(rescued["k2"], -0.3, places=6)
-        self.assertAlmostEqual(rescued["delta0"], -0.7, places=6)
-
-
 class TestChevronCentreFit(unittest.TestCase):
     """Locating a sub-MHz shift on a grid whose step is larger than the shift.
 
@@ -2527,25 +2467,24 @@ class TestTuneUpChirpProjection(unittest.TestCase):
         quadrature over the fitted curve -- landing on the same numbers.
         """
         from snail_solver.stark_chirp import stark_chirp_seed
-        from snail_solver.tune_up import chirp_from_measured_shift
+        chirp_from_measured_shift = _cfms
         res = chirp_from_measured_shift(self._table(-0.9, 0.0), degree=4)
         np.testing.assert_allclose(res["coeffs_GHz"],
                                    stark_chirp_seed(res["mean_shift_GHz"], degree=4),
                                    rtol=0, atol=1e-13)
         self.assertLess(res["rel_diff"], 1e-12)
-        self.assertEqual(res["quartic_fraction"], 0.0)
 
     def test_mean_shift_is_the_hann_average(self):
         """c_0 IS <delta> over the pulse: 3/8 k2 eta*^2 when the shift is pure |eta|^2."""
         from snail_solver.stark_chirp import HANN_MEAN_FACTOR
-        from snail_solver.tune_up import chirp_from_measured_shift
+        chirp_from_measured_shift = _cfms
         k2, eta = -0.9, 1.8
         res = chirp_from_measured_shift(self._table(k2, 0.0, eta), degree=4)
         self.assertAlmostEqual(res["mean_shift_GHz"],
                                HANN_MEAN_FACTOR * k2 * eta ** 2 * 1e-3, places=12)
 
     def test_c0_pinned_and_odd_terms_exactly_zero(self):
-        from snail_solver.tune_up import chirp_from_measured_shift
+        chirp_from_measured_shift = _cfms
         res = chirp_from_measured_shift(self._table(-0.9, 0.2), degree=6)
         c = res["coeffs_GHz"]
         self.assertEqual(c[0], 0.0)                     # degenerate with wp_offset
@@ -2554,11 +2493,9 @@ class TestTuneUpChirpProjection(unittest.TestCase):
 
     def test_quartic_term_moves_the_chirp(self):
         """rel_diff is a readout of what the measured k4 buys over the pure-|eta|^2 seed."""
-        from snail_solver.tune_up import chirp_from_measured_shift
+        chirp_from_measured_shift = _cfms
         res = chirp_from_measured_shift(self._table(-0.9, 0.3), degree=4)
         self.assertGreater(res["rel_diff"], 0.05)
-        self.assertAlmostEqual(res["quartic_fraction"],
-                               abs(0.3 * 1.8 ** 4) / abs(0.9 * 1.8 ** 2), places=10)
 
     def test_static_offset_goes_to_the_carrier_not_the_chirp(self):
         """delta0 must move wp_offset and leave every chirp coefficient untouched.
@@ -2567,7 +2504,7 @@ class TestTuneUpChirpProjection(unittest.TestCase):
         for a chirp to track; routing it into c_k would be the same double-count that
         pinning c_0 exists to prevent.
         """
-        from snail_solver.tune_up import chirp_from_measured_shift
+        chirp_from_measured_shift = _cfms
         plain = chirp_from_measured_shift(self._table(-0.9, 0.2), degree=4)
         with_static = chirp_from_measured_shift(
             {"fit": {"delta0": -0.7, "k2": -0.9, "k4": 0.2, "r2": 1.0},
@@ -2580,33 +2517,10 @@ class TestTuneUpChirpProjection(unittest.TestCase):
 
     def test_chirp_is_independent_of_gate_length_with_drag_off(self):
         """With DRAG off the coefficients depend on |eta(u)| only -- THE decoupling."""
-        from snail_solver.tune_up import chirp_from_measured_shift
+        chirp_from_measured_shift = _cfms
         a = chirp_from_measured_shift(self._table(-0.9, 0.2), t_g=77.0)
         b = chirp_from_measured_shift(self._table(-0.9, 0.2), t_g=120.0)
         np.testing.assert_array_equal(a["coeffs_GHz"], b["coeffs_GHz"])
-
-    def test_perturbative_ok_flags_a_non_converging_law(self):
-        """perturbative_ok = quartic_fraction < quartic_warn (default 0.25).
-
-        Uses the same (k2=-0.9, k4=0.3, eta*=1.8) fixture as
-        test_quartic_term_moves_the_chirp, where quartic_fraction ~= 1.08 --
-        the quartic term is now LARGER than the quadratic one, i.e. exactly the
-        "law is not converging" case the flag exists to catch.
-        """
-        from snail_solver.tune_up import chirp_from_measured_shift
-        res = chirp_from_measured_shift(self._table(-0.9, 0.3), degree=4)
-        self.assertGreater(res["quartic_fraction"], 0.25)
-        self.assertFalse(res["perturbative_ok"])
-
-        small = chirp_from_measured_shift(self._table(-0.9, 0.01), degree=4)
-        self.assertLess(small["quartic_fraction"], 0.25)
-        self.assertTrue(small["perturbative_ok"])
-
-        # the threshold itself is a caller knob, not hardcoded
-        lenient = chirp_from_measured_shift(self._table(-0.9, 0.3), degree=4,
-                                            quartic_warn=2.0)
-        self.assertTrue(lenient["perturbative_ok"])
-
 
 class TestTuneUpDragCoupledChirp(unittest.TestCase):
     """DRAG's quadrature and the chirp are a fixed point, not a formula.
@@ -2624,7 +2538,7 @@ class TestTuneUpDragCoupledChirp(unittest.TestCase):
 
     def test_drag_off_is_the_zero_quadrature_limit(self):
         """beat=None and an infinitely detuned beat must agree: q -> 0 either way."""
-        from snail_solver.tune_up import chirp_from_measured_shift
+        chirp_from_measured_shift = _cfms
         off = chirp_from_measured_shift(self._table(), t_g=80.0)
         far = chirp_from_measured_shift(self._table(), t_g=80.0,
                                         drag_beat_GHz=1e6, drag_n_pump=1)
@@ -2633,7 +2547,7 @@ class TestTuneUpDragCoupledChirp(unittest.TestCase):
 
     def test_quadrature_increases_the_shift(self):
         """DRAG adds drive, so |delta| grows -- it never leaves the chirp untouched."""
-        from snail_solver.tune_up import chirp_from_measured_shift
+        chirp_from_measured_shift = _cfms
         off = chirp_from_measured_shift(self._table(), t_g=80.0)
         on = chirp_from_measured_shift(self._table(), t_g=80.0,
                                        drag_beat_GHz=0.05, drag_n_pump=1)
@@ -2646,7 +2560,7 @@ class TestTuneUpDragCoupledChirp(unittest.TestCase):
         This is the claim that forces `run_tune_up`'s outer chirp<->length loop; if it
         ever became false the loop would be dead code.
         """
-        from snail_solver.tune_up import chirp_from_measured_shift
+        chirp_from_measured_shift = _cfms
         short = chirp_from_measured_shift(self._table(), t_g=60.0,
                                           drag_beat_GHz=0.05, drag_n_pump=1)
         long = chirp_from_measured_shift(self._table(), t_g=120.0,
@@ -2658,7 +2572,7 @@ class TestTuneUpDragCoupledChirp(unittest.TestCase):
 
     def test_k_scales_the_detuning_pull(self):
         """k = 2 (subharmonic) pulls Delta(t) twice as hard as k = 1; k = 0 not at all."""
-        from snail_solver.tune_up import chirp_from_measured_shift
+        chirp_from_measured_shift = _cfms
         kw = dict(t_g=80.0, drag_beat_GHz=0.05)
         k0 = chirp_from_measured_shift(self._table(), drag_n_pump=0, **kw)
         k1 = chirp_from_measured_shift(self._table(), drag_n_pump=1, **kw)
@@ -2670,7 +2584,7 @@ class TestTuneUpDragCoupledChirp(unittest.TestCase):
 
     def test_t_g_required_when_drag_is_on(self):
         """Silently assuming a length would silently produce the wrong quadrature."""
-        from snail_solver.tune_up import chirp_from_measured_shift
+        chirp_from_measured_shift = _cfms
         with self.assertRaises(ValueError):
             chirp_from_measured_shift(self._table(), drag_beat_GHz=0.05)
 
@@ -2683,8 +2597,8 @@ class TestTuneUpDragCoupledChirp(unittest.TestCase):
         the chirp already covers; measure anything else and there is a mechanism the
         quadrature model does not contain.
         """
-        from snail_solver.tune_up import (chirp_from_measured_shift, nominal_t_g,
-                                          project_nodrag_mean)
+        from snail_solver.tune_up import nominal_t_g, project_nodrag_mean
+        chirp_from_measured_shift = _cfms
         cfg = _cfg()
         etas = np.array([1.2, 1.5, 1.8, 2.1])
         pred = []
@@ -2695,7 +2609,9 @@ class TestTuneUpDragCoupledChirp(unittest.TestCase):
                                            drag_n_pump=1,
                                            t_g=nominal_t_g(cfg, float(e)))
             pred.append(abs(on["mean_shift_GHz"]
-                            - project_nodrag_mean(tbl, float(e))))
+                            - project_nodrag_mean(
+                                tbl, float(e),
+                                ridge_law=_poly_ridge_law(tbl["fit"]))))
         slope = np.polyfit(np.log(etas), np.log(np.array(pred)), 1)[0]
         self.assertAlmostEqual(slope, 4.0, delta=0.15)
 
@@ -2911,35 +2827,6 @@ class TestChevronQuality(unittest.TestCase):
         bad = chevron_quality(cen, off, m, span_MHz=13.0, leak=0.9, leak_max=0.35)
         self.assertEqual(bad["reject"], "high_leakage")
         self.assertLess(bad["weight"], ok["weight"])
-
-
-class TestShiftCurveStability(unittest.TestCase):
-    """shift_curve_stability catches contamination of an INTERPOLATING fit, which
-    extrapolation_ratio (measured |eta| vs target_eta) structurally cannot: a
-    sweep that measured up to or past target_eta looks fine by that guard alone
-    even when its own top rows are not resonances."""
-
-    def test_clean_law_is_stable_under_row_cutoffs(self):
-        from snail_solver.tune_up import shift_curve_stability
-        eta = np.linspace(0.5, 2.0, 12)
-        y = -0.7 - 0.3 * eta ** 2 + 0.05 * eta ** 4
-        res = shift_curve_stability(eta, y, target_eta=2.0)
-        self.assertLess(res["delta_spread"], 0.05)
-
-    def test_contaminated_top_row_is_unstable(self):
-        from snail_solver.tune_up import shift_curve_stability
-        eta = np.linspace(0.5, 2.0, 12)
-        y = -0.7 - 0.3 * eta ** 2 + 0.05 * eta ** 4
-        y[-1] += 20.0                          # one bad high-drive row
-        res = shift_curve_stability(eta, y, target_eta=2.0)
-        self.assertGreater(res["delta_spread"], 0.3)
-
-    def test_too_few_rows_reports_nan_not_an_error(self):
-        from snail_solver.tune_up import shift_curve_stability
-        eta = np.array([1.0, 1.5, 2.0])
-        y = -0.7 - 0.3 * eta ** 2
-        res = shift_curve_stability(eta, y, target_eta=2.0)
-        self.assertTrue(all(int(n) <= 3 for n in res["n_used_by_cutoff"]))
 
 
 class TestPlotPostChirpSmoke(unittest.TestCase):
@@ -4882,94 +4769,38 @@ class TestEtaIsAnAxis(unittest.TestCase):
 
 
 class TestShapedProbeMomentDeconvolution(unittest.TestCase):
-    """A shaped probe reports the pulse AVERAGE; the moments recover the law.
+    """The gate-shaped probe reports the shift averaged over its pulse; M2 undoes it.
 
-    The constant probe measures delta(|eta|) pointwise, which is what the chirp needs
-    -- but held flat at |eta| = 1.2 it leaks 0.245 (four fifths into the coupler) and
-    transiently 0.93, so the two-level chevron the centre fit assumes is gone. The
-    shaped pulse at the same peak leaks 4e-3. The price is that its rungs report
-
-        <delta>(eta*) = k2 M2 eta*^2 + k4 M4 eta*^4
-
-    and because the law is an EVEN POLYNOMIAL that average is diagonal in
-    {eta^2, eta^4}, so recovering it is two divisions rather than a real inverse.
+    A flat probe held at |eta| = 1.2 leaks 0.245 (four fifths into the coupler) and
+    transiently 0.93; the gate-shaped pulse at the same peak leaks 4e-3. Its rungs
+    report the shift averaged with the Rabi weight, so the drive-dependent part of
+    the ridge is divided by that average's M2.
     """
 
     @staticmethod
     def _hann_f():
         return lambda u: np.cos(np.pi * np.asarray(u, dtype=float) / 2.0) ** 4
 
-    def test_the_uniform_hann_moment_is_the_tabulated_constant(self):
-        """M2 for a Hann IS stark_chirp.HANN_MEAN_FACTOR. If these ever disagree, the
-        shape_fn convention has drifted and every deconvolved k2 is wrong."""
-        from snail_solver.stark_chirp import HANN_MEAN_FACTOR, stark_moments
-        M2, M4 = stark_moments(self._hann_f(), "uniform")
-        self.assertAlmostEqual(M2, HANN_MEAN_FACTOR, places=12)
-        self.assertAlmostEqual(M2, 3.0 / 8.0, places=12)
-        self.assertAlmostEqual(M4, 35.0 / 128.0, places=12)      # <cos^8>
-
-    def test_the_weightings_differ_enough_to_matter_and_stay_ordered(self):
-        """2x on k2 -- the reason the convention had to be derived, not argued.
-
-        The ordering rabi > coupling > uniform is not incidental: each weight
-        concentrates further toward mid-gate, where the envelope is largest. If a
-        shape change ever inverts it, the weight is no longer what these names say.
-        """
-        from snail_solver.stark_chirp import stark_moments
-        u2, u4 = stark_moments(self._hann_f(), "uniform")
-        c2, c4 = stark_moments(self._hann_f(), "coupling")
-        r2, r4 = stark_moments(self._hann_f(), "rabi")
-        self.assertAlmostEqual(c2, 0.625, places=10)             # <cos^6>/<cos^2>
-        self.assertAlmostEqual(c4, 63.0 / 128.0, places=10)
-        self.assertGreater(c2 / u2, 1.6)
-        self.assertGreater(c4 / u4, 1.7)
-        self.assertGreater(r2, c2)
-        self.assertGreater(r4, c4)
-        self.assertGreater(r2 / u2, 1.8)
-
     def test_every_moment_is_a_fraction(self):
-        from snail_solver.stark_chirp import MOMENT_WEIGHTINGS, stark_moments
-        for w in MOMENT_WEIGHTINGS:
-            M2, M4 = stark_moments(self._hann_f(), w)
-            for m in (M2, M4):
-                self.assertGreater(m, 0.0)
-                self.assertLessEqual(m, 1.0)
-            # Jensen: M4 = E[f^2] >= (E[f])^2 under ANY positive weight. A weighting
-            # that violates this is not an average of the shape at all.
-            self.assertGreaterEqual(M4, M2 ** 2 - 1e-12)
-
-    def test_an_unknown_weighting_is_refused(self):
         from snail_solver.stark_chirp import stark_moments
-        with self.assertRaises(ValueError):
-            stark_moments(self._hann_f(), "whatever")
-
-    def test_the_deconvolution_round_trips_exactly(self):
-        """Synthesize what a shaped ladder WOULD report from a known law, fit it the
-        way the pipeline fits, divide the moments out, and get the law back."""
-        from snail_solver.stark_chirp import stark_moments
-        f = self._hann_f()
-        for weighting in ("uniform", "coupling"):
-            M2, M4 = stark_moments(f, weighting)
-            k2_true, k4_true, d0 = 4.0446, 0.2307, -0.1492
-            etas = np.linspace(0.2, 1.0, 9) * 1.2
-            avg = d0 + k2_true * M2 * etas ** 2 + k4_true * M4 * etas ** 4
-            A = np.vstack([np.ones_like(etas), etas ** 2, etas ** 4]).T
-            got_d0, K2, K4 = np.linalg.lstsq(A, avg, rcond=None)[0]
-            self.assertAlmostEqual(got_d0, d0, places=9)
-            self.assertAlmostEqual(K2 / M2, k2_true, places=9)
-            self.assertAlmostEqual(K4 / M4, k4_true, places=9)
-            # and the measured coefficients really are the suppressed ones
-            self.assertLess(K2, k2_true)
+        M2, M4 = stark_moments(self._hann_f())
+        for m in (M2, M4):
+            self.assertGreater(m, 0.0)
+            self.assertLessEqual(m, 1.0)
+        # Jensen: M4 = E[f^2] >= (E[f])^2 under a positive weight. A weight that
+        # violates this is not an average of the shape at all.
+        self.assertGreaterEqual(M4, M2 ** 2 - 1e-12)
 
     def test_the_moments_follow_the_configured_envelope(self):
         """A sine_power device must not be deconvolved with Hann moments -- that is
         the same trap chirp_from_measured_shift guards against for the chirp."""
         from snail_solver.tune_up import probe_moments
-        hann = probe_moments({"envelope": "raised_cosine"}, "uniform")
-        sp3 = probe_moments({"envelope": "sine_power", "envelope_m": 3}, "uniform")
-        self.assertAlmostEqual(hann[0], 0.375, places=10)
+        hann = probe_moments({"envelope": "raised_cosine"})
+        sp3 = probe_moments({"envelope": "sine_power", "envelope_m": 3})
+        self.assertAlmostEqual(hann[0], 0.7115, places=4)
         self.assertNotAlmostEqual(sp3[0], hann[0], places=3)
-        self.assertAlmostEqual(sp3[0], 0.4102, places=3)
+        # the M2 the 2026-11-16 eta = 2 calibration divided by
+        self.assertAlmostEqual(sp3[0], 0.8303, places=3)
 
     def test_the_shaped_probe_plays_the_configured_envelope(self):
         """build_chevron_coupler hardcoded a Hann, so on a sine_power device the
@@ -4988,8 +4819,8 @@ class TestShapedProbeMomentDeconvolution(unittest.TestCase):
                                               t_g_ns=t_g, amp_scale=1.0)
             self.assertAlmostEqual(cpl.peak_eta(), 0.6, places=6)
 
-    def test_the_constant_probe_is_untouched_and_stores_no_moments(self):
-        """The default must stay exactly what it was."""
+    def test_every_rabi_row_plays_the_gate_shape(self):
+        """There is no other probe: every Rabi row is a gate-shaped chevron."""
         from unittest import mock
         from snail_solver import tune_up as TU
         seen = {}
@@ -5002,14 +4833,13 @@ class TestShapedProbeMomentDeconvolution(unittest.TestCase):
             with self.assertRaises(Exception):
                 TU.rabi_shift_table(_cfg(qubit_freqs_GHz=[3.5, 3.8],
                                          coupler_freq_GHz=4.5), 0.6, amp_points=4)
-        self.assertEqual(set(seen["shapes"]), {"constant"})
+        self.assertEqual(set(seen["shapes"]), {"gate"})
 
 
 class TestTheRabiWeightIsDerivedNotChosen(unittest.TestCase):
     """The shaped chevron's centre averages the Stark shift against sin(theta).
 
-    Two weightings shipped before this one -- uniform in time, and weighted by the
-    iSWAP coupling |eta(t)| -- and BOTH are wrong, by 2.1x and 19% in k2. The right
+    A time average or a |eta(t)| weight would be wrong by 2.1x and 19%. The right
     weight follows from first-order perturbation theory on the two-level iSWAP
     subspace: a detuning enters the rotating frame as D sigma_z / 2, whose matrix
     element between the instantaneous state and its orthogonal partner carries
@@ -5019,8 +4849,8 @@ class TestTheRabiWeightIsDerivedNotChosen(unittest.TestCase):
 
     These tests are the derivation's guard rail. The load-bearing one integrates the
     two-level model directly and recovers the moments to 4 decimal places -- if
-    someone "simplifies" the weight back to a time average, k2 halves and every
-    chirp built from a shaped ladder is wrong by 2x.
+    someone "simplifies" the weight back to a time average, every chirp built from
+    the ridge is wrong by 2x.
     """
 
     @staticmethod
@@ -5042,35 +4872,34 @@ class TestTheRabiWeightIsDerivedNotChosen(unittest.TestCase):
             rabi_angle(lambda u: np.zeros_like(np.asarray(u, dtype=float)),
                        np.linspace(-1.0, 1.0, 101))
         with self.assertRaises(ValueError):
-            stark_moments(lambda u: np.zeros_like(np.asarray(u, dtype=float)), "rabi")
+            stark_moments(lambda u: np.zeros_like(np.asarray(u, dtype=float)))
 
     def test_the_hann_rabi_moments_are_the_documented_constants(self):
         """The numbers stark_moments' table publishes. A drift here silently
         rescales every chirp built from a shaped ladder."""
         from snail_solver.stark_chirp import stark_moments
-        M2, M4 = stark_moments(self._hann_f(), "rabi")
+        M2, M4 = stark_moments(self._hann_f())
         self.assertAlmostEqual(M2, 0.7115, places=4)
         self.assertAlmostEqual(M4, 0.5836, places=4)
 
     def test_the_quadrature_is_converged_at_the_default(self):
         from snail_solver.stark_chirp import stark_moments
-        coarse = stark_moments(self._hann_f(), "rabi", n_quad=1001)
-        fine = stark_moments(self._hann_f(), "rabi", n_quad=32001)
+        coarse = stark_moments(self._hann_f(), n_quad=1001)
+        fine = stark_moments(self._hann_f(), n_quad=32001)
         for a, b in zip(coarse, fine):
             self.assertLess(abs(a - b), 1e-5)
 
     def test_a_two_level_integration_reproduces_the_moments(self):
         """THE test: propagate the model the derivation describes and read the
         chevron centre off it. Done twice, once per moment, because a single drive
-        cannot separate k2 M2 from k4 M4 -- exactly the degeneracy that made the
-        cross-check against a real device unable to pin M4.
+        cannot separate the |eta|^2 and |eta|^4 parts of a shift.
         """
         from scipy.integrate import solve_ivp
 
         from snail_solver.stark_chirp import rabi_angle, stark_moments
 
         f = self._hann_f()
-        M2, M4 = stark_moments(f, "rabi")
+        M2, M4 = stark_moments(f)
         ug = np.linspace(-1.0, 1.0, 4001)
         sg = np.sqrt(f(ug))
         area = float(np.trapz(sg, ug)) * 0.5          # <s> over the gate, u -> t
@@ -5105,66 +4934,6 @@ class TestTheRabiWeightIsDerivedNotChosen(unittest.TestCase):
         # quartic only -> the centre is -k4 M4 eta^4
         c = centre(0.0, 2.0, 0.8, 0.2)
         self.assertAlmostEqual(-c / (2.0 * 0.8 ** 4), M4, places=4)
-
-    def test_the_cross_check_scores_every_weighting_against_the_constant_probe(self):
-        """cross_check_probe_moments is how the weighting gets re-pinned whenever an
-        envelope changes, so it has to solve the shaped leg ONCE (the weightings
-        differ only in the division) and rank by k2, not k4 -- a short ladder leaves
-        k2 and k4 ~96% anticorrelated, so k4 carries the systematic and cannot rank.
-        """
-        from unittest import mock
-
-        from snail_solver import tune_up as tu
-
-        # the real device numbers: constant probe k2=3.1674, shaped K2=2.7448
-        fits = {"constant": {"k2": 3.1674, "k4": 1.1379, "r2": 0.9997},
-                "gate": {"k2": 0.0, "k4": 0.0, "r2": 1.0,
-                         "K2_measured": 2.7448, "K4_measured": 0.3665}}
-        calls = []
-
-        def fake_table(config, target_eta, **kw):
-            calls.append(kw.get("probe_shape", "constant"))
-            return {"fit": dict(fits[kw.get("probe_shape", "constant")])}
-
-        cfg = {"envelope": "sine_power", "envelope_m": 3}
-        with mock.patch.object(tu, "rabi_shift_table", fake_table):
-            out = tu.cross_check_probe_moments(cfg, 0.45)
-
-        self.assertEqual(calls, ["constant", "gate"])     # one shaped solve, not three
-        self.assertEqual(out["best"], "rabi")
-        self.assertEqual(set(out["shaped"]), {"rabi", "uniform", "coupling"})
-        self.assertLess(out["shaped"]["rabi"]["k2_rel_err"], 0.06)
-        self.assertGreater(out["shaped"]["uniform"]["k2_rel_err"], 1.0)
-        self.assertAlmostEqual(out["shaped"]["rabi"]["k2"], 3.306, places=2)
-
-    def test_a_time_average_would_be_off_by_two(self):
-        """The bug this replaced: weighting the shift by time underestimates k2 by
-        2.1x on the sine_power envelope the scan uses, which scales the chirp
-        directly. Kept as a named number so the mistake cannot come back quietly."""
-        from snail_solver.stark_chirp import stark_moments
-        f = self._hann_f()
-        rabi = stark_moments(f, "rabi")[0]
-        uni = stark_moments(f, "uniform")[0]
-        self.assertGreater(rabi / uni, 1.8)
-
-    def test_rabi_is_the_default_everywhere(self):
-        """Every entry point defaults to the derived weighting -- a caller that
-        forgets the argument must not silently get a 2x-wrong chirp."""
-        import inspect
-
-        from snail_solver import subharmonic_gate_scan as sgs
-        from snail_solver import tune_up as tu
-        from snail_solver.stark_chirp import MOMENT_WEIGHTINGS, stark_moments
-        self.assertEqual(MOMENT_WEIGHTINGS[0], "rabi")
-        self.assertEqual(stark_moments(self._hann_f()),
-                         stark_moments(self._hann_f(), "rabi"))
-        self.assertEqual(
-            inspect.signature(tu.probe_moments).parameters["weighting"].default,
-            "rabi")
-        for fn in (tu.rabi_shift_table, tu.run_tune_up, sgs.run_wp_scan):
-            got = inspect.signature(fn).parameters["moment_weighting"].default
-            self.assertEqual(got, "rabi", f"{fn.__name__} defaults to {got!r}")
-
 
 class TestColumnFiguresTravelWithTheColumn(unittest.TestCase):
     """A column's chevrons are its whole cost, so the picture goes in the same file.
@@ -5836,25 +5605,6 @@ class TestEtaScanShapesTheChirpNotTheScore(unittest.TestCase):
         self.assertFalse(row["ok"])
         self.assertEqual(row["error"]["type"], "DragFixedPointDiverged")
         self.assertEqual(row["error"]["stage"], "chirp")
-
-    def test_a_blocking_column_is_recorded_not_raised(self):
-        """A column no pulse can fix is a RESULT about that frequency."""
-        from unittest import mock
-        from snail_solver import subharmonic_gate_scan as GS
-        cfg = {**_cfg(), "qubit_freqs_GHz": [3.5, 3.8], "coupler_freq_GHz": 4.5}
-        col = GS.columns_for(cfg, [0.05])[0]
-        block = [{"name": "qubit a subharmonic", "g_MHz": 6.5,
-                  "detuning_MHz": 0.0, "verdict": "fails: not perturbative"}]
-        with mock.patch("snail_solver.subharmonic_gate_scan.audit_column",
-                        lambda *a, **k: ((), {"blocking": block, "total_error": 1.0,
-                                              "t_g0_ns": 140.0})):
-            row = GS.solve_column(cfg, col, {**self.SETTINGS,
-                                             "refuse_nonperturbative": True})
-        self.assertFalse(row["ok"])
-        self.assertEqual(row["error"]["type"], "NonPerturbativeChannel")
-        self.assertNotIn("fidelity", row)
-
-
 
 class TestTheScannedGateActuallyPlaysItsDrag(unittest.TestCase):
     """The scored pulse must carry the correction the calibration designed.
@@ -6630,11 +6380,6 @@ class TestAFailedShiftLawStillAllowsABarePulse(unittest.TestCase):
             out = run_tune_up(cfg, 1.3, chirp_free_fallback=fallback)
         return out, seen
 
-    def test_without_the_fallback_the_column_is_still_lost(self):
-        from snail_solver.tune_up import RabiFitError
-        with self.assertRaises(RabiFitError):
-            self._run(False)
-
     def test_with_the_fallback_a_chirp_free_gate_is_calibrated(self):
         out, seen = self._run(True)
         rec = out["operating_point"]
@@ -6689,7 +6434,7 @@ class TestDecoupledDragLeavesTheChirpAlone(unittest.TestCase):
         return [DragChannel(beat_GHz, n_pump=2, n_photon=2, quotient_rule=True)]
 
     def _project(self, t_g, channels, couple):
-        from snail_solver.tune_up import chirp_from_measured_shift
+        chirp_from_measured_shift = _cfms
         return chirp_from_measured_shift(
             self.TABLE, 1.3, degree=8, drag_channels=channels, t_g=t_g,
             shape="sine_power", shape_kw=self.SHAPE_KW, couple_drag=couple)
@@ -6718,7 +6463,7 @@ class TestDecoupledDragLeavesTheChirpAlone(unittest.TestCase):
 
     def test_a_beat_that_diverges_when_coupled_still_returns_when_decoupled(self):
         """The whole point: no feedback path, so no DragFixedPointDiverged."""
-        from snail_solver.tune_up import chirp_from_measured_shift
+        chirp_from_measured_shift = _cfms
         near = self._channels(beat_GHz=0.002)     # 2 MHz: deep in the runaway regime
         with self.assertRaises(RuntimeError):
             chirp_from_measured_shift(
@@ -6788,7 +6533,7 @@ class TestDecoupleOnlyRescuesTheColumnsThatDiverged(unittest.TestCase):
         return [DragChannel(beat_GHz, n_pump=2, n_photon=2, quotient_rule=True)]
 
     def _project(self, beat, couple, max_iters=40):
-        from snail_solver.tune_up import chirp_from_measured_shift
+        chirp_from_measured_shift = _cfms
         return chirp_from_measured_shift(
             self.TABLE, 1.3, degree=8, drag_channels=self._chan(beat), t_g=107.0,
             shape="sine_power", shape_kw=self.SHAPE_KW, couple_drag=couple,
@@ -6817,129 +6562,6 @@ class TestDecoupleOnlyRescuesTheColumnsThatDiverged(unittest.TestCase):
         self.assertGreater(float(np.max(np.abs(coup - dec))), 0.0)
 
 
-class TestTheChirpFreeFallbackIsGatedOnTheExcursion(unittest.TestCase):
-    """"Chirp-free" must mean the chirp is ZERO, not that we failed to measure one.
-
-    ``--chirp-free-fallback`` used to catch every ``RabiFitError`` unconditionally.
-    That is two different failures wearing one coat, and only one of them is a
-    physics result. Measured over the 31 chirp-free columns of the 2026-09-22 grid,
-    the excursion ``|k2 eta^2 + k4 eta^4|`` against the half-width ``1/(2 t_g)``
-    separates them cleanly:
-
-        exc <= 10% of a half-width   residual 1.0-16.7x the excursion -> no signal
-        exc >  20% of a half-width   residual 0.21-0.58x              -> a real law
-
-    14 of the 31 sat in the second group -- delta = +85 at eta = 1.3 swept 64% of a
-    half-width, more than the 48% column whose chirp was independently worth 2.81x --
-    and every one of them was reported as chirp-free at a gain of exactly 1.00x. That
-    number is an artefact of the fit, and it biases the chirp's measured benefit
-    downwards in precisely the columns where the chirp does the most.
-
-    The split is the point; what it DOES with the second group is not "raise". The
-    gate raised at first, and that lost the bare and DRAG gates too -- neither of
-    which needs a shift law -- for 68 of the 189 columns of the 2026-09-25 grid.
-    So the second group is now calibrated chirp-free and its chirp series is
-    EXCLUDED, carrying `chirp_free_reason = "chirp_not_converged"`. The original
-    objection still holds, because an exclusion is not a 1.00x: the ratios must
-    drop the column, not average it in.
-    """
-
-    @staticmethod
-    def _table(frac):
-        return {"fit": {"delta0": -0.067, "k2": 0.26, "k4": 0.02, "r2": 0.585,
-                        "resid_MHz": 0.153, "stark_span_MHz": 0.405, "n_used": 9,
-                        **({} if frac is None
-                           else {"chirp_excursion_frac_linewidth": frac})},
-                "eta": np.linspace(0.26, 1.3, 9)}
-
-    #: (frac, max_frac) -> operating point. Each distinct case costs ~20 s: the
-    #: chirp-free path still runs steps 3-4 for real, and it is now the path
-    #: FIVE of these tests take rather than one. Memoized so the suite stays
-    #: usable as a pre-submission gate, which its module docstring promises.
-    _CACHE: dict = {}
-
-    def _run(self, frac, max_frac=0.10):
-        key = (frac, max_frac)
-        if key not in self._CACHE:
-            self._CACHE[key] = self._solve(frac, max_frac)
-        return self._CACHE[key]
-
-    def _solve(self, frac, max_frac=0.10):
-        from unittest import mock
-        from snail_solver.tune_up import RabiFitError, run_tune_up
-        cfg = _cfg(envelope="sine_power", envelope_m=3)
-        boom = RabiFitError("the ridge is not well described ... (r2 = 0.585)",
-                            self._table(frac))
-
-        def fake_length(config, target_eta, grid=None, **kw):
-            t0 = 106.8
-            return {"t_g_ns": 1.1 * t0, "transfer": 0.99, "t_g0_ns": t0,
-                    "amp_scale": 1.0, "railed": False, "nfev": 9,
-                    "t_g_over_t_g0": 1.1, "n_extensions": 0,
-                    "grid_span_t_g0": [0.7, 1.3], "t_g_grid": np.array([1.0]),
-                    "P": np.array([0.99])}
-
-        with mock.patch("snail_solver.tune_up.rabi_shift_table", side_effect=boom), \
-             mock.patch("snail_solver.tune_up.length_rabi", fake_length), \
-             mock.patch("snail_solver.find_stark_resonance.scan",
-                        lambda *a, **k: {"resonance_offset_GHz": -0.067e-3}):
-            return run_tune_up(cfg, 1.3, chirp_free_fallback=True,
-                               chirp_free_max_frac=max_frac)
-
-    def test_a_negligible_excursion_still_falls_back(self):
-        """delta = -105 at eta = 1.3: 0.3% of a half-width. Nothing to chirp."""
-        self.assertTrue(self._run(0.003)["operating_point"]["chirp_free"])
-
-    def test_a_measurable_excursion_is_excluded_not_zeroed(self):
-        """delta = +85 at eta = 1.3: 64% of a half-width, residual 0.27x the signal.
-
-        There IS a shift here, so calling the chirp worth 1.00x is an artefact.
-        But the bare and DRAG gates at this column are fine and must survive, so
-        the column calibrates chirp-free and the CHIRP is excluded -- and the two
-        outcomes must stay distinguishable downstream, or the ratios average in
-        the exclusion and we are back to the fake 1.00x.
-        """
-        op = self._run(0.643)["operating_point"]
-        self.assertTrue(op["chirp_free"])
-        self.assertEqual(op["chirp_free_reason"], "chirp_not_converged")
-        self.assertNotEqual(op["chirp_free_reason"],
-                            self._run(0.003)["operating_point"]["chirp_free_reason"])
-
-    def test_a_railed_ridge_carries_no_law_and_so_never_qualifies(self):
-        """delta = -30: 4/41 ridge rows railed, so no fit exists at all.
-
-        An unknown excursion is not a small one, so this is never the honest
-        1.00x -- but it is not a reason to lose the column either.
-        """
-        op = self._run(None)["operating_point"]
-        self.assertTrue(op["chirp_free"])
-        self.assertEqual(op["chirp_free_reason"], "chirp_not_converged")
-
-    def test_the_threshold_is_what_decides_not_the_fit_quality(self):
-        """Same r2, same residual, same column -- only the threshold moves."""
-        self.assertEqual(
-            self._run(0.35, max_frac=0.50)["operating_point"]["chirp_free_reason"],
-            "no_measurable_shift")
-        self.assertEqual(
-            self._run(0.35, max_frac=0.20)["operating_point"]["chirp_free_reason"],
-            "chirp_not_converged")
-
-    def test_an_unconverged_chirp_does_not_kill_the_bare_gate(self):
-        """The 68-column regression, stated as an invariant.
-
-        Built on the real d0p17_eta1p3 of the 2026-09-25 grid: r2 = 0.802 over
-        n_used = 38 rows, excursion 44.9% of a half-linewidth. A defect in the
-        CHIRP cost that column its bare and DRAG gates as well, 68 times over.
-        """
-        out = self._run(0.449)
-        self.assertTrue(out["operating_point"]["chirp_free"])
-        self.assertEqual(out["operating_point"]["chirp_free_reason"],
-                         "chirp_not_converged")
-        # the column still produced an operating point to score bare and DRAG at
-        self.assertTrue(out["operating_point"]["t_g_ns"] > 0.0)
-
-
-
 class TestAStaleChirpFreeColumnIsNotServedFromCache(unittest.TestCase):
     """Tightening the gate must invalidate the rows it would now reject.
 
@@ -6948,30 +6570,30 @@ class TestAStaleChirpFreeColumnIsNotServedFromCache(unittest.TestCase):
     would re-solve all 232 cached columns to re-derive numbers it cannot change. It
     only ever turns a chirp-free fallback into a failure, so a row that did not take
     that fallback is provably unaffected and a row that did can be re-checked from
-    the law it already stores.
+    the ridge-law swing it already stores.
     """
 
     @staticmethod
-    def _row(chirp_free, k2=0.26, k4=0.02, t_g=106.8, eta=1.3):
+    def _row(chirp_free, excursion_MHz=0.5, t_g=106.8, eta=1.3):
         op = {"chirp_free": chirp_free, "t_g_ns": t_g}
         return {"operating_point": op, "target_eta": eta,
-                "chirp": {"k2": k2, "k4": k4}}
+                "chirp": {"excursion_MHz": excursion_MHz}}
 
     def test_a_chirped_row_is_never_stale(self):
         from snail_solver.subharmonic_gate_scan import _stale_chirp_free
-        self.assertFalse(_stale_chirp_free(self._row(False, k2=99.0), 0.10))
+        self.assertFalse(_stale_chirp_free(self._row(False, 99.0), 0.10))
 
     def test_a_chirp_free_row_over_the_threshold_is_stale(self):
         from snail_solver.subharmonic_gate_scan import _stale_chirp_free
-        # k2 = 2.0 at eta = 1.3 over a 4.68 MHz half-width -> 72%
-        self.assertTrue(_stale_chirp_free(self._row(True, k2=2.0, k4=0.0), 0.10))
+        # 3.38 MHz over a 4.68 MHz half-width -> 72%
+        self.assertTrue(_stale_chirp_free(self._row(True, 3.38), 0.10))
 
     def test_a_chirp_free_row_under_the_threshold_is_kept(self):
         from snail_solver.subharmonic_gate_scan import _stale_chirp_free
-        self.assertFalse(_stale_chirp_free(self._row(True, k2=0.0, k4=0.0), 0.10))
+        self.assertFalse(_stale_chirp_free(self._row(True, 0.0), 0.10))
 
     def test_a_row_with_no_stored_law_is_stale(self):
-        """The railed columns store no k2/k4, so their excursion is unknowable."""
+        """A row with no stored swing (railed ridge, or older rows) is unknowable."""
         from snail_solver.subharmonic_gate_scan import _stale_chirp_free
         row = self._row(True)
         row["chirp"] = {}
@@ -6981,8 +6603,7 @@ class TestAStaleChirpFreeColumnIsNotServedFromCache(unittest.TestCase):
 class TestTheStarkRidgeMustBeContinuousInDrive(unittest.TestCase):
     """A Stark shift cannot step, so a step means the wrong transition was tracked.
 
-    ``delta(|eta|) = k2 |eta|^2 + k4 |eta|^4`` is smooth by construction and the
-    physical shift it stands for is too. A ridge that holds one level, jumps, and
+    The physical shift ``delta(|eta|)`` is smooth in drive. A ridge that holds one level, jumps, and
     then holds another is the centre-finder having locked onto a DIFFERENT
     transition from some drive upwards -- the correct one having left the scan
     window or been buried under a competing peak.
@@ -7193,229 +6814,6 @@ class TestANarrowSliceIsTheRowBeforeItWasWidened(unittest.TestCase):
             narrow_slice(np.zeros(9), 15)
 
 
-class TestTheShiftLawCanCarryMoreThanTwoTerms(unittest.TestCase):
-    """`fit_shift_curve` hardwires (0, 2, 4); the physics does not.
-
-    Measured over the 2026-09-25 grid, 91% of the 121 SUCCESSFUL columns have
-    ``|k4 eta*^4 / k2 eta*^2|`` above the 0.25 warn threshold (median 0.62, max
-    19.9), and all 64 fittable failures sit below r2 = 0.9. The ridge is smooth
-    and two-term-describable at low drive and stops being so at high drive:
-    a truncation, not a bad measurement.
-
-    `fit_law` generalizes the powers so that claim can be tested rather than
-    asserted. It must reduce to the production fit exactly when handed (0,2,4),
-    or a comparison between them measures the harness.
-    """
-
-    @staticmethod
-    def _ridge(k2=-1.9, k4=1.85, k6=0.0, n=13, eta_star=1.3):
-        eta = np.linspace(0.3, 1.0, n) * eta_star
-        return eta, k2 * eta ** 2 + k4 * eta ** 4 + k6 * eta ** 6
-
-    def test_the_two_term_law_matches_the_production_fit(self):
-        from snail_solver.ridge_refit import fit_law
-        from snail_solver.tune_up import fit_shift_curve
-        eta, y = self._ridge()
-        w = np.linspace(0.4, 0.9, eta.size)
-        ref = fit_shift_curve(eta, y, w)
-        got = fit_law(eta, y, w)
-        self.assertAlmostEqual(got["coeffs"]["k2"], ref["k2"], places=9)
-        self.assertAlmostEqual(got["coeffs"]["k4"], ref["k4"], places=9)
-        self.assertAlmostEqual(got["coeffs"]["k0"], ref["delta0"], places=9)
-        self.assertEqual(got["n_used"], ref["n_used"])
-        # `fit_shift_curve` solves WEIGHTED and scores r2 UNWEIGHTED
-        # (tune_up.py:572). That inconsistency is the pipeline's; the harness
-        # reports both so the two can be compared without inheriting it.
-        self.assertAlmostEqual(got["r2_unweighted"], ref["r2"], places=9)
-
-    def test_a_sixth_order_ridge_needs_a_sixth_order_law(self):
-        from snail_solver.ridge_refit import fit_law
-        eta, y = self._ridge(k6=3.0)
-        self.assertLess(fit_law(eta, y)["r2_unweighted"], 0.9999)
-        got = fit_law(eta, y, powers=(0, 2, 4, 6))
-        self.assertGreater(got["r2_unweighted"], 1.0 - 1e-9)
-        self.assertAlmostEqual(got["coeffs"]["k6"], 3.0, places=6)
-
-    def test_capping_the_fit_range_records_what_it_cost(self):
-        """r2 rises by fitting fewer rows; `eta_max_fitted` is what pays for it."""
-        from snail_solver.ridge_refit import fit_law
-        eta, y = self._ridge()
-        got = fit_law(eta, y, eta_max=0.8 * 1.3)
-        self.assertLess(got["n_used"], eta.size)
-        self.assertLessEqual(got["eta_max_fitted"], 0.8 * 1.3 + 1e-12)
-
-    def test_too_few_rows_for_the_requested_law_is_an_error_not_a_fit(self):
-        from snail_solver.ridge_refit import fit_law
-        eta, y = self._ridge(n=13)
-        y = y.copy()
-        y[3:] = np.nan                               # 3 usable rows
-        with self.assertRaises(ValueError):
-            fit_law(eta, y)
-
-    def test_the_static_term_is_not_part_of_the_excursion(self):
-        """delta0 survives at zero drive, so a chirp must not track it (:522)."""
-        from snail_solver.ridge_refit import evaluate_law, fit_law
-        eta, y = self._ridge()
-        got = fit_law(eta, y + 40.0)                 # a big static offset
-        self.assertAlmostEqual(got["coeffs"]["k0"], 40.0, places=6)
-        self.assertAlmostEqual(evaluate_law(got, 1.3),
-                               -1.9 * 1.3 ** 2 + 1.85 * 1.3 ** 4, places=6)
-
-
-class TestALawMustReportItsOwnTruncation(unittest.TestCase):
-    """r2 cannot see a series that has not converged, or one read off its end.
-
-    Two failures r2 is blind to, and both are common here. A law fitted over
-    every row can have r2 = 0.99 with its last term twice the size of its
-    first -- that is a truncation that has not settled, and the chirp built
-    from it is an extrapolation in disguise. A law fitted to eta <= 0.6 eta*
-    and evaluated at eta* has r2 = 0.999 by construction and is reading
-    outside its own data.
-    """
-
-    @staticmethod
-    def _fit(k2=-1.9, k4=1.85, powers=(0, 2, 4), eta_max_fitted=1.3):
-        coeffs = {"k0": 0.0, "k2": k2, "k4": k4}
-        return {"powers": powers,
-                "coeffs": {k: coeffs.get(k, 0.0) for k in
-                           (f"k{p}" for p in powers)},
-                "eta_max_fitted": eta_max_fitted}
-
-    def test_the_last_term_fraction_is_the_production_quartic_fraction(self):
-        """For (0, 2, 4) it must BE `quartic_fraction` (tune_up.py:1808).
-
-        Checked against the real grid as well as here: over the 87 columns of
-        the 2026-09-25 pass A that stored both, the largest relative difference
-        against the run's own recorded value is 0.00e+00.
-        """
-        from snail_solver.ridge_refit import law_diagnostics
-        d = law_diagnostics(self._fit(), 1.3, 106.838)
-        expected = abs(1.85 * 1.3 ** 4) / abs(-1.9 * 1.3 ** 2)
-        self.assertAlmostEqual(d["last_term_fraction"], expected, places=12)
-
-    def test_a_converged_series_sits_under_the_warn_threshold(self):
-        from snail_solver.ridge_refit import law_diagnostics
-        d = law_diagnostics(self._fit(k2=-10.0, k4=0.1), 1.3, 106.838)
-        self.assertLess(d["last_term_fraction"], 0.25)
-
-    def test_extrapolation_is_flagged_even_when_the_fit_is_perfect(self):
-        from snail_solver.ridge_refit import law_diagnostics
-        d = law_diagnostics(self._fit(eta_max_fitted=0.78), 1.3, 106.838)
-        self.assertAlmostEqual(d["extrapolation_ratio"], 1.3 / 0.78, places=9)
-        inside = law_diagnostics(self._fit(eta_max_fitted=1.3), 1.3, 106.838)
-        self.assertAlmostEqual(inside["extrapolation_ratio"], 1.0, places=9)
-
-    def test_the_excursion_is_measured_against_the_resonance_half_width(self):
-        """The discriminator between "no shift to chirp" and "we missed it"."""
-        from snail_solver.ridge_refit import law_diagnostics
-        t_g = 106.838
-        d = law_diagnostics(self._fit(), 1.3, t_g)
-        self.assertAlmostEqual(
-            d["excursion_frac_linewidth"],
-            d["excursion_MHz"] / (1e3 / (2.0 * t_g)), places=12)
-
-
-class TestTheProbeMomentsGeneralizeToAnyEvenOrder(unittest.TestCase):
-    """Extending the law needs M6, and `stark_moments` returns exactly (M2, M4).
-
-    Its derivation is not limited to two orders: a shaped probe of peak eta*
-    reports ``sum_n k_2n M_2n eta*^2n`` with ``M_2n = <f^n>_w``, diagonal in the
-    even powers because the law is an even polynomial. So M6 = <f^3>_w.
-
-    `ridge_refit.probe_moments_general` is a second implementation of that
-    integral, and a second implementation is a liability unless it is pinned to
-    the first. On the real device config it agrees to 0.00e+00 on both shared
-    orders; this test is what keeps it that way.
-    """
-
-    @staticmethod
-    def _cfg_shaped():
-        return _cfg(envelope="sine_power", envelope_m=3)
-
-    def test_it_reproduces_the_production_pair_exactly(self):
-        from snail_solver.ridge_refit import probe_moments_general
-        from snail_solver.tune_up import probe_moments
-        cfg = self._cfg_shaped()
-        M2, M4 = probe_moments(cfg, "rabi")
-        got = probe_moments_general(cfg, (0, 2, 4, 6))
-        self.assertAlmostEqual(got[2], M2, places=12)
-        self.assertAlmostEqual(got[4], M4, places=12)
-
-    def test_the_static_term_has_no_moment(self):
-        """delta0 is drive-independent, so no envelope averages it away."""
-        from snail_solver.ridge_refit import probe_moments_general
-        self.assertEqual(probe_moments_general(self._cfg_shaped(), (0, 2))[0], 1.0)
-
-    def test_the_moments_decrease_with_order(self):
-        """``<f^n>`` falls with n for 0 <= f <= 1, and each stays in (0, 1]."""
-        from snail_solver.ridge_refit import probe_moments_general
-        M = probe_moments_general(self._cfg_shaped(), (2, 4, 6))
-        self.assertTrue(1.0 >= M[2] > M[4] > M[6] > 0.0)
-
-    def test_every_alternative_weighting_generalizes_too(self):
-        from snail_solver.ridge_refit import probe_moments_general
-        from snail_solver.tune_up import probe_moments
-        cfg = self._cfg_shaped()
-        for w in ("uniform", "coupling"):
-            M2, M4 = probe_moments(cfg, w)
-            got = probe_moments_general(cfg, (2, 4, 6), weighting=w)
-            self.assertAlmostEqual(got[2], M2, places=12, msg=w)
-            self.assertAlmostEqual(got[4], M4, places=12, msg=w)
-
-    def test_an_odd_power_is_refused_rather_than_divided(self):
-        """An odd term mixes orders under a shaped probe -- no moment undoes it."""
-        from snail_solver.ridge_refit import probe_moments_general
-        with self.assertRaises(ValueError):
-            probe_moments_general(self._cfg_shaped(), (0, 2, 3))
-
-
-class TestAStoredLawIsNeverRefinedOnlyReplaced(unittest.TestCase):
-    """The stored ``k2`` is already ``K2_measured / M2``; dividing again is a bug.
-
-    The shaped-probe de-convolution at tune_up.py:1272-1283 runs ONCE, on the
-    way out. A re-fit that took the stored ``fit`` as its starting point would
-    apply the envelope moments a second time and report a law inflated by
-    ``1/M2`` -- about 20% on this device at second order, more at fourth. So
-    the loader drops the stored fit outright rather than offering it as an
-    input.
-    """
-
-    def test_the_loader_refuses_to_hand_back_a_post_processed_fit(self):
-        import inspect
-
-        from snail_solver import ridge_refit
-        src = inspect.getsource(ridge_refit.load_column_rabi)
-        for key in ('"fit"', '"delta_MHz"', '"quality"'):
-            self.assertIn(key, src)
-        self.assertIn("pop", src)
-
-    def test_deconvolving_twice_changes_the_answer(self):
-        """If it were idempotent the guard above would be unnecessary."""
-        from snail_solver.ridge_refit import deconvolve_moments
-        fit = {"powers": (0, 2, 4), "coeffs": {"k0": 1.0, "k2": -2.0, "k4": 0.5}}
-        M = {0: 1.0, 2: 0.83, 4: 0.75}
-        once = deconvolve_moments(fit, M)
-        twice = deconvolve_moments(once, M)
-        self.assertNotAlmostEqual(once["coeffs"]["k2"], twice["coeffs"]["k2"])
-        self.assertAlmostEqual(once["coeffs"]["k2"], -2.0 / 0.83, places=12)
-        # delta0 is drive-independent and its moment is 1, so it must not move.
-        self.assertAlmostEqual(once["coeffs"]["k0"], 1.0, places=12)
-
-    def test_it_keeps_the_measured_coefficients_alongside(self):
-        """`K2_measured` is what the shaped probe saw; both belong in the record."""
-        from snail_solver.ridge_refit import deconvolve_moments
-        fit = {"powers": (0, 2), "coeffs": {"k0": 0.0, "k2": -2.0}}
-        out = deconvolve_moments(fit, {0: 1.0, 2: 0.5})
-        self.assertAlmostEqual(out["coeffs_measured"]["k2"], -2.0, places=12)
-        self.assertAlmostEqual(out["coeffs"]["k2"], -4.0, places=12)
-        self.assertAlmostEqual(out["moments"]["M2"], 0.5, places=12)
-
-    def test_a_zero_moment_is_an_error_not_an_infinity(self):
-        from snail_solver.ridge_refit import deconvolve_moments
-        with self.assertRaises(ValueError):
-            deconvolve_moments({"powers": (2,), "coeffs": {"k2": 1.0}}, {2: 0.0})
-
-
 class TestTheRidgeFigureSurvivesAnAdaptiveSpan(unittest.TestCase):
     """The columns worth looking at are the ones this figure used to refuse.
 
@@ -7468,7 +6866,7 @@ class TestTheRidgeFigureSurvivesAnAdaptiveSpan(unittest.TestCase):
         """The exact shape that killed 121 of 121 columns."""
         chev = self._rows([15, 15, 29, 43, 15, 121])
         with tempfile.TemporaryDirectory() as tmp:
-            p = self._plot(chev, {"delta0": 0.0, "k2": -0.4, "k4": 0.0}, tmp)
+            p = self._plot(chev, None, tmp)
             self.assertTrue(os.path.getsize(p) > 0)
 
     def test_a_column_with_no_fitted_law_still_draws(self):
@@ -7476,17 +6874,6 @@ class TestTheRidgeFigureSurvivesAnAdaptiveSpan(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             p = self._plot(self._rows([15] * 6), None, tmp)
             self.assertTrue(os.path.getsize(p) > 0)
-
-    def test_a_law_with_more_than_two_terms_is_overlaid_whole(self):
-        """The overlay reads whatever even powers the fit carries, not k2/k4."""
-        from snail_solver.tune_up import _law_at
-        ys = np.linspace(0.3, 1.3, 5)
-        got = _law_at({"delta0": 1.0, "k2": -2.0, "k4": 0.5, "k6": 0.25}, ys)
-        np.testing.assert_allclose(
-            got, 1.0 - 2.0 * ys ** 2 + 0.5 * ys ** 4 + 0.25 * ys ** 6,
-            rtol=0, atol=1e-12)
-        self.assertIsNone(_law_at({}, ys))
-        self.assertIsNone(_law_at({"r2": 0.9, "n_used": 12}, ys))
 
     def test_the_quad_edges_bracket_the_measured_offsets(self):
         """Centres, not edges, are what a row stores; a gap at every seam
@@ -7715,9 +7102,9 @@ class TestAKilledOrResumedRunKeepsItsMeasurements(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(d, "col_x.json")))
 
     def test_the_arrays_round_trip_bit_for_bit(self):
-        """A re-fit of the saved copy must equal a re-fit of the original, or
+        """The saved copy must gate to the same ridge as the original, or
         the saved copy is a different measurement wearing the same name."""
-        from snail_solver.ridge_refit import load_npz_rabi, refit_column
+        from snail_solver.ridge_refit import load_npz_rabi
         from snail_solver.subharmonic_gate_scan import save_column_rabi
         stage = self._rabi_stage()
         with tempfile.TemporaryDirectory() as d:
@@ -7729,9 +7116,9 @@ class TestAKilledOrResumedRunKeepsItsMeasurements(unittest.TestCase):
             for key in ("offsets_GHz", "metric"):
                 np.testing.assert_array_equal(
                     np.asarray(back["chevrons"][i][key]), np.asarray(ch[key]))
-        a = refit_column(stage, 1.3)["fit"]["r2_unweighted"]
-        b = refit_column(back, 1.3)["fit"]["r2_unweighted"]
-        self.assertEqual(a, b)
+        from snail_solver.ridge_refit import gate_rows
+        a, b = gate_rows(stage["chevrons"])[0], gate_rows(back["chevrons"])[0]
+        np.testing.assert_array_equal(np.asarray(a), np.asarray(b))
 
     def test_the_reject_reason_survives_so_a_gap_stays_explicable(self):
         from snail_solver.ridge_refit import load_npz_rabi

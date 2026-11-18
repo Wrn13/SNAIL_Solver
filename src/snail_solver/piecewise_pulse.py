@@ -200,12 +200,13 @@ def plateau_t_g(config: Dict[str, Any], eta_flat: float, t_rise_ns: float) -> fl
     return float(t_g)
 
 
-def plateau_carrier_GHz(wp_offset0_GHz: float, k2_MHz: float, k4_MHz: float,
+def plateau_carrier_GHz(wp_offset0_GHz: float, ridge_law: Dict[str, Any],
                         eta: float) -> float:
     """Static carrier offset on the Stark-shifted resonance at constant drive `eta`:
-    the calibrated static part plus the measured law ``k2 eta^2 + k4 eta^4``."""
-    e = float(eta)
-    return float(wp_offset0_GHz) + (float(k2_MHz) * e ** 2 + float(k4_MHz) * e ** 4) * 1e-3
+    the calibrated static part plus the measured ridge's shift there
+    (:func:`ridge_chirp.law_from_table`)."""
+    from snail_solver.ridge_chirp import shift_MHz
+    return float(wp_offset0_GHz) + float(shift_MHz(ridge_law, float(eta))) * 1e-3
 
 
 def build_plateau_gate(config: Dict[str, Any], eta_flat: float, t_rise_ns: float,

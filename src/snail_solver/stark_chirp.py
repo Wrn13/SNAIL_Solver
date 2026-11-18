@@ -92,12 +92,6 @@ def shape_mean_factor(shape_fn) -> float:
     return float(shape_stark_legendre(shape_fn, degree=0)[0])
 
 
-#: Weightings for :func:`stark_moments`: ``"rabi"`` (derived, default), ``"uniform"``
-#: (time average) and ``"coupling"`` (weight ``|eta|``). The latter two bracket it and
-#: are reported by :func:`tune_up.cross_check_probe_moments`; they span 2x on a Hann.
-MOMENT_WEIGHTINGS = ("rabi", "uniform", "coupling")
-
-
 def rabi_angle(shape_fn, u) -> np.ndarray:
     r"""Accumulated Rabi angle ``theta(u)``, running ``0 -> pi`` across the pulse.
 
@@ -118,21 +112,13 @@ def rabi_angle(shape_fn, u) -> np.ndarray:
     return np.pi * cum / cum[-1]
 
 
-def stark_moments(shape_fn, weighting: str = "rabi", n_quad: int = 4001) -> tuple:
-    r"""``(M2, M4)``: how a SHAPED probe's chevron reports the Stark law.
+def stark_moments(shape_fn, n_quad: int = 4001) -> tuple:
+    r"""``(M2, M4)``: how a gate-shaped probe's chevron averages the Stark shift.
 
-    A constant probe at ``|eta|`` measures the law pointwise,
-    ``delta = k2 |eta|^2 + k4 |eta|^4``. A shaped probe of PEAK ``eta*`` instead
-    reports an average over its own envelope, and because the law is an even
-    polynomial that average is DIAGONAL in ``{eta^2, eta^4}``::
+    A probe of PEAK ``eta*`` reports the shift averaged over its own envelope; for the
+    ``|eta|^2`` and ``|eta|^4`` parts of a shift that average is::
 
-        <delta>(eta*) = k2 M2 eta*^2 + k4 M4 eta*^4
-        M2 = <f>,  M4 = <f^2>        f(u) = |eta(u)|^2 / eta*^2
-
-    so ``k2 = K2/M2``, ``k4 = K4/M4`` with no mixing between orders -- which makes a
-    shaped ladder usable where a constant probe leaks too much (see
-    ``tune_up.rabi_shift_table``). An odd or non-polynomial term would need a real
-    deconvolution.
+        M2 = <f>_w,  M4 = <f^2>_w        f(u) = |eta(u)|^2 / eta*^2
 
     The weight is derived: in the two-level subspace (coupling area ``pi``, detuning
     ``D(t) = Delta + delta_stark(t)``), the frame following the ideal rotation gives a
@@ -142,37 +128,12 @@ def stark_moments(shape_fn, weighting: str = "rabi", n_quad: int = 4001) -> tupl
         Delta* = -<delta_stark>_w        w(t) = sin theta(t),  theta: 0 -> pi
 
     ``w`` vanishes at the pulse ends (state at a Bloch pole, where ``z`` rotation does
-    nothing) and peaks mid-gate, so ``M2`` is near 1, far above the time average:
+    nothing) and peaks mid-gate, so ``M2`` is near 1 (0.7115 on a Hann, 0.83 on the
+    m = 3 sine-power envelope). A two-level integration reproduces it to 5 decimals.
 
-    ============== ========== ========== =========================================
-    Hann           M2         M4         weight
-    ============== ========== ========== =========================================
-    rabi           0.7115     0.5836     ``sin theta(t)``     <- derived, default
-    coupling       0.6250     0.4922     ``|eta(t)|``
-    uniform        0.3750     0.2734     ``1``
-    ============== ========== ========== =========================================
-
-    A two-level integration reproduces ``"rabi"`` to 5 decimals; against a constant
-    probe on a 3-mode device (``tune_up.cross_check_probe_moments``) ``M2`` is within
-    ~4% of ``"rabi"`` vs 19% for ``"coupling"`` and 2.1x for ``"uniform"``.
-
-    `n_quad` is the trapezoid grid for ``"rabi"`` (a cumulative integral, so not
-    Gauss-Legendre); converged to <1e-6 well below the default. Returns
-    ``(M2, M4)``, both in ``(0, 1]``.
+    `n_quad` is the trapezoid grid (a cumulative integral, so not Gauss-Legendre);
+    converged to <1e-6 well below the default. Returns ``(M2, M4)`` in ``(0, 1]``.
     """
-    if str(weighting) not in MOMENT_WEIGHTINGS:
-        raise ValueError(f"weighting={weighting!r}: expected one of "
-                         f"{list(MOMENT_WEIGHTINGS)}")
-    def mean_pow(p):
-        return shape_mean_factor(lambda u: np.asarray(shape_fn(u), float) ** p)
-
-    if str(weighting) == "uniform":
-        return (shape_mean_factor(shape_fn), mean_pow(2))
-    if str(weighting) == "coupling":
-        norm = shape_mean_factor(lambda u: np.sqrt(np.asarray(shape_fn(u), float)))
-        if not np.isfinite(norm) or norm <= 0.0:
-            raise ValueError("coupling weighting needs a positive <|eta|>")
-        return (mean_pow(1.5) / norm, mean_pow(2.5) / norm)
     u = np.linspace(-1.0, 1.0, max(int(n_quad), 101))
     f = np.clip(np.asarray(shape_fn(u), dtype=float), 0.0, None)
     w = np.sin(rabi_angle(shape_fn, u))

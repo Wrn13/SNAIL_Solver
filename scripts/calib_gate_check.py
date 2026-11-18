@@ -13,7 +13,7 @@ Reference (|eta| = 1.3, pass A, bare + chirp): g4 = 0 run best 3.2e-3, 10th perc
 7e-3; Kerr-free 12-level run (first 48 columns, 1.50-1.55 GHz) median 3.6e-3.
 
 Also audits that every column was calibrated off its MEASURED Rabi ridge
-(operating_point.chirp_source == "ridge"): columns on the k2/k4 law are a STOP; ridge
+(operating_point.chirp_source == "ridge"): any other column is a STOP; ridge
 columns that fell back chirp-free (railed / no usable ridge / no measurable shift) are
 counted by reason.
 
@@ -65,12 +65,12 @@ def main():
     src = {}
     for d in cols:
         op = d.get("operating_point") or {}
-        k = op.get("chirp_source", "law")
+        k = op.get("chirp_source", "not ridge")
         if k == "ridge" and op.get("chirp_free"):
             k = f"ridge, chirp-free ({op.get('chirp_free_reason')})"
         src[k] = src.get(k, 0) + 1
     n_law = sum(v for k, v in src.items() if not k.startswith("ridge"))
-    checks[f"all columns from the measured ridge ({n_law} on the k2/k4 law)"] = n_law == 0
+    checks[f"all columns from the measured ridge ({n_law} not)"] = n_law == 0
     verdict = "PASS" if all(checks.values()) else "STOP"
     order = np.argsort(ic)[:8]
     best_cols = [dict(w_p_GHz=ok[i]["w_p_GHz"], infidelity_coherent=float(ic[i]),

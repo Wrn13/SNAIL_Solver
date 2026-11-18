@@ -509,7 +509,7 @@ Ordered by what actually blocks a result.
    reasons unrelated to the recursion: I was editing modules while it ran (Windows
    `ProcessPoolExecutor` workers re-import from disk, hence the traceback whose line
    numbers landed on docstrings), and at `target_eta=1.8` two of five Rabi rows drop
-   for leakage, leaving fewer than the four `fit_shift_curve` needs. Re-run at a
+   for leakage, leaving fewer than the four rows the ridge law needs. Re-run at a
    weaker drive with the tree quiescent.
 4. **`IQFourierEnvelope(shape=...)`** — the CRAB ansatz still hardcodes its Hann shape
    function, so a `sine_power` baseline and a CRAB run would disagree about the
@@ -1332,9 +1332,9 @@ At `eta = 2.5` the audit reports FOUR non-perturbative channels, including the q
 subharmonic the scan exists to study (`g = 112.5 MHz` at `det = 100 MHz`, ratio 1.125)
 and the SNAIL subharmonic (`g = 1125 MHz` at `det = -900 MHz`, ratio 1.25). `g/|det| >= 1`
 means there is no leading term for DRAG to cancel — the "off-resonant" process is
-effectively resonant. The scan refuses those columns rather than reporting a pulse that
-is not a correction; `--force` overrides it, and the audit records exactly which channels
-were abandoned.
+effectively resonant. (The scan then refused those columns; since 2026-09-30 it
+calibrates them anyway and flags `audit_nonperturbative`, and the audit records exactly
+which channels were abandoned.)
 
 Note the SNAIL subharmonic's ratio is `3 g3 eta^2 / |Delta_sub|` and `Delta_sub` barely
 moves over a ±100 MHz scan, so **that one cannot be escaped by choosing `delta`**. It caps
@@ -1399,34 +1399,26 @@ Rabi amplitude ladder that BUILDS each column's chirp (a fraction of that column
 ## Addendum 5, 2026-09-11 — the shaped probe, and the weight a chevron centre actually uses
 
 Addendum 4 left the drive question half-answered: `eta = 1.2` lost not because the
-operating point is bad but because the **measurement** is. The Rabi ladder that builds
-the chirp uses CONSTANT-amplitude chevrons, and at `|eta| = 1.2` those leak 0.245
-steady-state and 0.93 transiently — the two-level chevron the centre fit assumes is
-gone, so `resid` rises 14x and the chirp built from it costs 5x the coherent error.
-The shaped pulse at the *same peak* leaks `4.1e-3`. The fix is therefore to measure the
-law with the gate's own envelope, which is what `--probe-shape gate` now does.
+operating point is bad but because the **measurement** is. A Rabi ladder of
+constant-amplitude chevrons leaks 0.245 steady-state and 0.93 transiently at
+`|eta| = 1.2` — the two-level chevron the centre fit assumes is gone. The shaped pulse at
+the *same peak* leaks `4.1e-3`. So every Rabi rung is played with the gate's own envelope
+(this is now the only probe).
 
-### The deconvolution is two divisions, not an inverse problem
+### A shaped rung reports an average; the ridge is divided by `M2`
 
-A shaped rung of peak `eta*` does not report the law pointwise; it reports an average
-over its own envelope. Because the law is an **even polynomial**, that average is
-diagonal in `{eta^2, eta^4}`:
+A rung of peak `eta*` reports the shift averaged over its own envelope, not the shift at
+`eta*`. The chirp follows the measured ridge (`ridge_chirp.law_from_table`): tracked
+through rejected rows, smoothed only to its own noise, split into a static `delta0` and a
+drive-dependent part, and that part divided by
 
-    <delta>(eta*) = k2 M2 eta*^2 + k4 M4 eta*^4
-    M2 = <f>,  M4 = <f^2>,        f(u) = |eta(u)|^2 / eta*^2
+    M2 = <f>_w,        f(u) = |eta(u)|^2 / eta*^2
 
-so recovering the pointwise law that `chirp_from_measured_shift` needs is `k2 = K2/M2`,
-`k4 = K4/M4`. Nothing downstream changed. `delta0` is drive-independent and is not
-rescaled. Each rung runs at its own `t_g = nominal_t_g(config, eta)` with
-`amp_scale = 1.0`, which puts the peak exactly at the requested `|eta|`, so the probe
-never exceeds the pulse it is calibrating and `extrapolation_ratio -> 1` — the
-extrapolation risk Addendum 4 flagged as the price of excluding leaky rows disappears.
+Each rung runs at its own `t_g = nominal_t_g(config, eta)` with `amp_scale = 1.0`, which
+puts the peak exactly at the requested `|eta|`, so the probe never exceeds the pulse it
+is calibrating.
 
-### What "average" means is derivable, and both original guesses were wrong
-
-The two conventions shipped first were *uniform* (average over time) and *coupling*
-(weight by the iSWAP rate `g ~ |eta(t)|`, on the argument that the chevron centre is
-set by where transfer accumulates). Neither is right.
+### What "average" means is derivable
 
 Take the two-level iSWAP subspace with coupling `g(t)` of total area `pi` and detuning
 `D(t) = Delta + delta_stark(t)`. In the frame following the ideal rotation, `D` enters
@@ -1440,81 +1432,18 @@ the chevron peaks where that vanishes:
 The weight **vanishes at both pulse ends** — there the state sits at a pole of the Bloch
 sphere, where a `z` rotation does nothing — and **peaks at `theta = pi/2`**, the
 half-area point, which for a symmetric envelope is mid-gate where the envelope is
-largest. That is why `M2` comes out near 1 rather than near the time average, and why
-weighting by time underestimates it by 2x.
+largest. That is why `M2` comes out near 1 (0.7115 on a Hann, 0.8303 on `sine_power`
+`m = 3`) rather than near the time average (0.375 on a Hann), which would under-chirp by
+2x.
 
-| Hann | M2 | M4 | weight |
-| --- | --- | --- | --- |
-| `rabi` | 0.7115 | 0.5836 | `sin theta(t)` — derived, **default** |
-| `coupling` | 0.6250 | 0.4922 | `|eta(t)|` |
-| `uniform` | 0.3750 | 0.2734 | `1` |
-
-### Confirmed twice, and the constant probe is the ground truth
-
-A direct two-level integration of the model above recovers the moments to 5 decimal
-places at every drive, and **each moment separately** (run `k2 = 0` to isolate `M4`):
+A direct two-level integration of the model above recovers `M2` to 5 decimal places at
+every drive (`sine_power m = 3`):
 
     |eta|   simulated centre    M2 implied     (model 0.8303)
     0.135        -0.04821          0.8303
     0.240        -0.15431          0.8303
     0.345        -0.32512          0.8303
     0.450        -0.56758          0.8303
-
-Then against a real 3-mode device — `tune_up --cross-check-moments` runs the constant
-leg (clean at `target_eta = 0.45`, leak 0.003–0.015) as the reference and one shaped leg,
-deconvolving it every way. `sine_power m=3`, `delta = -100 MHz`, 7 rows:
-
-| weighting | M2 | M4 | k2 | vs constant probe |
-| --- | --- | --- | --- | --- |
-| `rabi` | 0.8303 | 0.7512 | +3.3060 | **+4.4%** |
-| `coupling` | 0.7305 | 0.6321 | +3.7576 | +18.6% |
-| `uniform` | 0.4102 | 0.3366 | +6.6921 | +111.3% |
-| constant | — | — | +3.1674 | reference |
-
-### Read the `k2` column, not `k4`
-
-The same run's free two-parameter fit "wants" `M2 = 0.8666 +/- 0.0045` and
-`M4 = 0.3214 +/- 0.0748`, and that `M4` violates `M4 >= M2^2` — which holds for **any**
-positive weight by Jensen, so it cannot be a real weighting. It is the fit degeneracy:
-the quartic term is only 6.4% of the shift at the top row, the design matrix has
-condition number 7, and `k2`/`k4` come out 96% anticorrelated, so a few-percent
-systematic in `k2` is absorbed as a large apparent error in `k4`. **A short ladder
-cannot pin `M4`**; the derivation supplies it, and the two-level integration confirms it
-in isolation. The residual ~4% on `k2` against the real device is 3-mode physics
-(coupler occupation, the `|2>` ladders) rather than the weight, since the weight is
-exact in the two-level model the derivation covers.
-
-### Using it
-
-```bash
-# re-pin the weighting whenever the envelope changes -- one cheap column, weak drive
-uv run python -m snail_solver.tune_up --device 4Gate4.5SNAIL.json \
-    --target-eta 0.45 --cross-check-moments --amp-points 7 --jobs 24
-
-# then calibrate with the gate's own envelope
-uv run python -m snail_solver.tune_up --device 4Gate4.5SNAIL.json \
-    --target-eta 1.2 --probe-shape gate --drag-auto
-```
-
-`--moment-weighting` defaults to `rabi`; `uniform` and `coupling` are kept because they
-bracket it from below and because the cross-check reports all three. The setting is part
-of a scan column's cache key, so switching it invalidates stale columns rather than
-mixing conventions within one grid.
-
-**Not yet done:** the band scan of Addendum 4 was run with the constant probe, so its
-`eta = 1.2` column is still the one the leaky fit produced. Re-running the band with
-`--probe-shape gate` is what would show whether the interior optimum at `eta ~ 1.0` is
-real or an artefact of the measurement — that is the open question, and it is the reason
-the shaped probe was built.
-
-Cost it honestly before running it: the weighting and the probe shape are both part of a
-column's cache key, so switching them **invalidates every cached column** and nothing is
-reused — budget a full re-run, not an increment. The per-rung cost is a wash in practice:
-a shaped rung's window is the rung's own `t_g = nominal_t_g(config, eta)`, `3.3 x t_g0` at
-`eta_lo = 0.3` against the constant probe's `window_tg * t_g0 = 2 x t_g0`, so the low-eta
-rows are dearer — but MEASURED over the whole band the shaped run came out 9% FASTER
-(5991 s vs 6608 s, same grid and workers), because the cleaner fit costs fewer DRAG
-shed-and-retry passes. Do not assume either direction; the two effects are comparable.
 
 ## Addendum 6, 2026-09-11 — the drive ceiling was a hardcoded pass limit, and one channel
 
@@ -1525,7 +1454,7 @@ physics.
 
 ### The loop is algebraic, so the whole (delta, eta) plane is free to map
 
-`chirp_from_measured_shift`'s DRAG loop needs only `(k2, k4, eta*, t_g, channels)` --
+`chirp_from_measured_shift`'s DRAG loop needs only `(shift law, eta*, t_g, channels)` --
 no propagation at all. So convergence can be mapped over any grid in seconds, which is
 the diagnostic the audit alone could never give (the audit passed `delta = -100,
 eta = 1.2` at ratio 0.13 and it still diverged).
@@ -1555,9 +1484,9 @@ a trade, not a win. The region where all three survive at high drive is
 `delta = -200 .. -350 MHz`, `eta = 1.5 .. 2.2`: a **63-93 ns** gate against the
 near-subharmonic band's best of 118 ns.
 
-Two caveats on the map: it uses a synthetic law (`k2 = 3.2`, `k4 = 1.1`) because there is
-no measured `k2` at unexplored points -- though a sensitivity check at `k2 = 2.4 / 3.2 /
-4.0` moves almost nothing -- and it is a PREDICTION. The `delta = -50 MHz` anomaly is the
+Two caveats on the map: it uses a synthetic shift (3.2 MHz |eta|^2 + 1.1 MHz |eta|^4)
+because nothing is measured at unexplored points -- though scaling the |eta|^2 part to
+2.4 / 3.2 / 4.0 MHz moves almost nothing -- and it is a PREDICTION. The `delta = -50 MHz` anomaly is the
 standing reminder that an algebraic screen can pass a point the solver then ruins.
 
 ### 2. `eta = 1.2` failed for a specific channel, and it is the anharmonicity

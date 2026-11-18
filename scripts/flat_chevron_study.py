@@ -42,7 +42,8 @@ sys.path.insert(0, os.path.join(REPO, "src"))
 sys.path.insert(0, os.path.join(REPO, "scripts"))
 
 from plateau_collision_study import (DEFAULT_LAWS, INK, INK2, SERIES,  # noqa: E402
-                                     _style, column_config, eta_tag, load_column,
+                                     _style, column_config, column_ridge_law, eta_tag,
+                                     load_column,
                                      parse_list)
 
 LEAK_CHANNELS = ("P_leak", "P_coupler", "P_f_a", "P_f_b")
@@ -113,7 +114,7 @@ def study_drive(cfg, law, wp0, eta, args, solver) -> Dict[str, Any]:
     t_iswap = _area(cfg) / float(eta)
     T = float(args.window_iswaps) * t_iswap
     times = np.arange(0.0, T + 1e-9, float(args.dt_ns))
-    c_law = pp.plateau_carrier_GHz(wp0, law["k2"], law["k4"], eta)
+    c_law = pp.plateau_carrier_GHz(wp0, law, eta)
     i10 = channel_index("P10")
 
     def narrow_scan(centre_GHz):
@@ -197,7 +198,7 @@ def study_drive(cfg, law, wp0, eta, args, solver) -> Dict[str, Any]:
         "carrier_law_MHz": 1e3 * c_law, "carrier_meas_MHz": 1e3 * c_meas,
         "law_error_MHz": 1e3 * (c_meas - c_law),
         "stark_shift_meas_MHz": 1e3 * (c_meas - wp0),
-        "stark_shift_law_MHz": law["k2"] * eta ** 2 + law["k4"] * eta ** 4,
+        "stark_shift_law_MHz": 1e3 * (c_law - wp0),
         "fit": cen, "quality": qual, "recentred": recentred,
         "P10_at_t_iswap_on_res": float(S_n[j, i10, it]),
         "P10_max_on_res": float(env[j]),
@@ -359,7 +360,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"[{tag}] skipped: {exc}", flush=True)
             continue
         cfg = column_config(device, col, args.levels, args.branch)
-        law = col["chirp"]
+        law = column_ridge_law(col, cfg)
         wp0 = float(col["operating_point"]["wp_offset_GHz"])
         drives = []
         for eta in parse_list(args.eta_flat):

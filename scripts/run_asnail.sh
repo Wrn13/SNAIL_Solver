@@ -53,13 +53,13 @@ WORKERS=${WORKERS:-$(( $(nproc --all) / JOBS ))}
 PASSES=${PASSES:-"A C"}
 RESIDUAL_CAP=${RESIDUAL_CAP:-1}
 
-COMMON=(--device "$DEVICE" --branch below --probe-shape gate
+COMMON=(--device "$DEVICE" --branch below
         --coupler-levels "$LEVELS" --amp-points "$AMP"
         --wp-points "$WP_POINTS" --tg-points 9
         --chirp-max-passes 200 --max-drag-iters 12
         --t1-us 50 --t2-us 50
-        --chirp-free-fallback --drag-decouple-fallback
-        --keep-origin --target-etas "$ETAS" --chirp-source ridge
+        --drag-decouple-fallback
+        --keep-origin --target-etas "$ETAS"
         --residual-cap "$RESIDUAL_CAP"
         --shard "$SHARD/$NSHARDS"
         --column-workers "$WORKERS" --jobs "$JOBS")

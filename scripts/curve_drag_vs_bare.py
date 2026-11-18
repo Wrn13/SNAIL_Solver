@@ -35,21 +35,13 @@ def _key(r):
     return f"{r['delta_GHz']:+.4f}|{r['target_eta']:.2f}"
 
 
-def _chirp_quality(row, quartic_warn=0.25):
-    """Whether the chirp this column carries rests on a law that converged.
+def _chirp_quality(row):
+    """How the chirp this column carries was obtained.
 
-    `r2` can be 0.998 while `quartic_fraction` is 20: ``delta = k2 eta^2 (1 + (k4/k2)
-    eta^2)`` is a TRUNCATION and `quartic_fraction` is its last kept term against the
-    first; when not small, the unmeasured eta^6 term is plausibly as large, so the chirp
-    is a candidate, not a calibration. `perturbative_ok` is computed here (the scan
-    stores the fraction, not the verdict). `min_abs_detuning_GHz` is the floor the
-    chirp<->DRAG fixed point reached -- it goes to zero when the loop chases its own
-    denominator.
-
-    `chirp_excluded` separates a chirp-free column's 1.00x as a RESULT (nothing to
-    chirp) from an ARTEFACT (`stark_crossing`: the ridge changed transition inside the
-    drive sweep, so no chirp could be measured at eta*). Rows predating the reason
-    carry None, which the gain table counts separately.
+    `min_abs_detuning_GHz` is the floor the chirp<->DRAG fixed point reached -- it goes
+    to zero when the loop chases its own denominator. `chirp_excluded` separates a
+    chirp-free column's 1.00x as a RESULT (nothing to chirp) from an ARTEFACT (the
+    ridge railed or had no usable row, so no chirp could be measured at eta*).
     """
     ch = row.get("chirp")
     if not isinstance(ch, dict):
@@ -57,24 +49,14 @@ def _chirp_quality(row, quartic_warn=0.25):
     op = row.get("operating_point")
     if not isinstance(op, dict):
         op = {}
-    ridge = op.get("chirp_source") == "ridge"
-    q = ch.get("quartic_fraction")
-    # A ridge-law chirp (ridge_chirp) is read off the measurement, not a truncated
-    # series: there is no quartic fraction to fail, so it is never "not converged".
-    q = None if (q is None or ridge) else float(q)
     free = ch.get("coeffs_GHz") is not None and len(ch.get("coeffs_GHz") or []) == 0
     reason = op.get("chirp_free_reason")
-    return {"quartic_fraction": q,
-            "chirp_source": op.get("chirp_source") or "law",
-            "perturbative_ok": (True if ridge else
-                                None if q is None else bool(q < quartic_warn)),
+    return {"chirp_source": op.get("chirp_source"),
             "min_abs_detuning_GHz": ch.get("min_abs_detuning_GHz"),
-            "shift_law_r2": ch.get("r2"),
             "chirp_free": bool(free),
             "chirp_free_reason": reason,
             "stark_crossing_eta": op.get("stark_crossing_eta"),
-            "chirp_excluded": bool(free and reason in ("stark_crossing",
-                                                       "railed_ridge",
+            "chirp_excluded": bool(free and reason in ("railed_ridge",
                                                        "no_usable_ridge"))}
 
 
@@ -168,7 +150,7 @@ if __name__ == "__main__":
                          "audit_nonperturbative": bool(r.get("audit_nonperturbative")),
                          "t1_us": t1, "t2_us": t2, "decoh_prefactor": pre,
                          "error": r.get("error"),
-                         **_chirp_quality(r, float(settings.get("quartic_warn", 0.25) or 0.25))}
+                         **_chirp_quality(r)}
             if not r.get("ok"):
                 skipped.append(key)
                 continue

@@ -246,9 +246,9 @@ def run_eta_sweep(config: Dict[str, Any], target_etas: Sequence[float], *,
                   eta_lo: float = 0.4, eta_hi: float = 1.0, amp_points: int = 9,
                   wp_points: int = 61, wp_span_MHz: Optional[float] = None,
                   adaptive_span: bool = False, span_linewidths: float = 4.0,
-                  window_tg: float = 2.0, n_time: int = 161, tg_points: int = 13,
+                  n_time: int = 161, tg_points: int = 13,
                   tg_lo: float = 0.7, tg_hi: float = 1.3,
-                  chirp_degree: int = 8, quartic_warn: float = 0.25,
+                  chirp_degree: int = 8,
                   contrast_min: float = 0.35, do_time_rabi: bool = False,
                   post_chirp_points: int = 0,
                   flat_refit_length: bool = False, fit_virtual_z: bool = True,
@@ -284,7 +284,7 @@ def run_eta_sweep(config: Dict[str, Any], target_etas: Sequence[float], *,
         Save each result into the device JSON as ``<prefix>_eta1p8`` (needs
         `device_path`).
     **map_kw
-        Forwarded via `run_tune_up` to `rabi_shift_table` (``r2_min``, ``leak_max``,
+        Forwarded via `run_tune_up` to `rabi_shift_table` (``leak_max``,
         ``nrmse_max``, ``secondary_max``).
 
     Returns
@@ -327,10 +327,10 @@ def run_eta_sweep(config: Dict[str, Any], target_etas: Sequence[float], *,
             out = TU.run_tune_up(
                 config, eta_star, drag_beat_GHz=None, drag_channels=None,
                 spec_abs_GHz=None, chirp_degree=chirp_degree,
-                quartic_warn=quartic_warn, eta_lo=eta_lo, eta_hi=eta_hi,
+                eta_lo=eta_lo, eta_hi=eta_hi,
                 amp_points=amp_points, wp_span_MHz=span, wp_points=wp_points,
                 tg_points=tg_points, tg_lo=tg_lo, tg_hi=tg_hi,
-                window_tg=window_tg, n_time=n_time,
+                n_time=n_time,
                 span_linewidths=span_linewidths, contrast_min=contrast_min,
                 do_time_rabi=do_time_rabi, jobs=jobs,
                 post_chirp_points=post_chirp_points, solver=solver, logger=log,
@@ -424,20 +424,19 @@ def run_eta_sweep(config: Dict[str, Any], target_etas: Sequence[float], *,
                                            tg_lo=tg_lo, tg_hi=tg_hi,
                                            logger=log)
 
-        fit = stages["rabi"]["fit"]
+        law = stages.get("ridge_law") or {}
         chirp_st = stages["chirp"]
         length = stages["length"]
         row.update({
             "ok": True, "error": None, "seconds": time.perf_counter() - t0,
             "operating_point": rec,
-            "rabi_fit": {k: fit.get(k) for k in
-                         ("delta0", "k2", "k4", "r2", "n_used", "resid_MHz",
-                          "stark_span_MHz")},
+            "ridge_law": {k: law.get(k) for k in
+                          ("delta0", "n_used", "resid_MHz", "noise_MHz",
+                           "excursion_MHz", "excursion_frac_linewidth")},
             "n_dropped": int(sum(1 for c in stages["rabi"]["chevrons"]
                                  if c.get("dropped"))),
             "chirp": {k: chirp_st.get(k) for k in
-                      ("coeffs_GHz", "quartic_fraction", "rel_diff",
-                       "extrapolation_ratio", "perturbative_ok",
+                      ("coeffs_GHz", "rel_diff", "extrapolation_ratio",
                        "measured_eta_max")},
             "length": {"t_g_ns": length["t_g_ns"], "transfer": length["transfer"],
                        "railed": bool(length["railed"]), "nfev": int(length["nfev"])},
@@ -472,9 +471,9 @@ def run_eta_sweep(config: Dict[str, Any], target_etas: Sequence[float], *,
             "eta_lo": eta_lo, "eta_hi": eta_hi, "amp_points": amp_points,
             "wp_points": wp_points, "wp_span_MHz": wp_span_MHz,
             "adaptive_span": adaptive_span, "span_linewidths": span_linewidths,
-            "window_tg": window_tg, "n_time": n_time, "tg_points": tg_points,
+            "n_time": n_time, "tg_points": tg_points,
             "tg_lo": tg_lo, "tg_hi": tg_hi,
-            "chirp_degree": chirp_degree, "quartic_warn": quartic_warn,
+            "chirp_degree": chirp_degree,
             "contrast_min": contrast_min, "do_time_rabi": do_time_rabi,
             "post_chirp_points": post_chirp_points,
             "flat_refit_length": flat_refit_length, "fit_virtual_z": fit_virtual_z,
@@ -506,8 +505,8 @@ def plot_eta_sweep(doc: Dict[str, Any], out: str = "figs/gate_quality_vs_eta.png
     (a) ``1 - F_avg`` (log) -- chirped, flat, and flat-refit if run.
     (b) leakage, same series, with ``1 - transfer`` (one column, a different
         quantity) as a thin trace.
-    (c) calibration health -- Rabi fit r2, chirp quartic fraction, dropped rows and
-        railed lengths -- so a rise in (a) can be told apart from a calibration that
+    (c) calibration health -- ridge misfit vs its noise tolerance, the chirp's swing,
+        dropped rows and railed lengths -- so a rise in (a) can be told apart from a calibration that
         stopped being measurable.
 
     Failed etas are drawn as dotted vertical rules, never dropped.
@@ -567,28 +566,30 @@ def plot_eta_sweep(doc: Dict[str, Any], out: str = "figs/gate_quality_vs_eta.png
     axl.grid(True, which="both", alpha=0.25, lw=0.4)
 
     # -- (c) calibration health -------------------------------------------
-    r2 = np.array([r["rabi_fit"]["r2"] for r in ok], dtype=float)
-    qf = np.array([(r["chirp"]["quartic_fraction"] or np.nan) for r in ok],
-                  dtype=float)
-    axd.plot(eta, r2, "-o", color=_C_INK, lw=1.6, ms=4.5, label="Rabi fit $r^2$")
-    axd.axhline(0.9, ls=":", lw=1.0, color=_C_INK, alpha=0.6)
-    axd.set_ylabel("Rabi fit $r^2$")
-    axd.set_ylim(0.0, 1.05)
+    # The ridge's smoothing misfit against its own noise tolerance.
+    def _law(r, k):
+        v = (r.get("ridge_law") or {}).get(k)
+        return np.nan if v is None else float(v)
+    resid = np.array([_law(r, "resid_MHz") for r in ok])
+    noise = np.array([_law(r, "noise_MHz") for r in ok])
+    axd.plot(eta, resid, "-o", color=_C_INK, lw=1.6, ms=4.5, label="ridge-law misfit")
+    axd.plot(eta, noise, ":", color=_C_INK, lw=1.0, alpha=0.6, label="noise tolerance")
+    axd.set_ylabel("MHz")
     axd.grid(True, alpha=0.25, lw=0.4)
 
     axq = axd.twinx()
-    axq.plot(eta, qf, "-^", color=_C_LEAK, lw=1.4, ms=4.5,
-             label="chirp quartic fraction")
-    axq.set_ylabel("quartic / quadratic", color=_C_LEAK)
+    axq.plot(eta, [_law(r, "excursion_frac_linewidth") for r in ok], "-^",
+             color=_C_LEAK, lw=1.4, ms=4.5, label="chirp swing / half-linewidth")
+    axq.set_ylabel("swing / half-linewidth", color=_C_LEAK)
     axq.tick_params(axis="y", labelcolor=_C_LEAK)
 
     for i, r in enumerate(ok):
         if r.get("n_dropped"):
-            axd.annotate(f"{r['n_dropped']} row(s)\ndropped", (eta[i], r2[i]),
+            axd.annotate(f"{r['n_dropped']} row(s)\ndropped", (eta[i], resid[i]),
                          textcoords="offset points", xytext=(0, -22), ha="center",
                          fontsize=6, color=_C_INK, alpha=0.8)
         if r["length"].get("railed"):
-            axd.plot([eta[i]], [r2[i]], "x", ms=9, mew=1.8, color="#c0392b",
+            axd.plot([eta[i]], [resid[i]], "x", ms=9, mew=1.8, color="#c0392b",
                      label="length railed" if i == 0 else None)
 
     h1, l1 = axd.get_legend_handles_labels()
@@ -654,7 +655,6 @@ def main() -> None:
                     help="per-row spans instead of one fixed span: better weak-row "
                          "sampling, but no shared axis, so no ridge plot")
     ap.add_argument("--span-linewidths", type=float, default=4.0)
-    ap.add_argument("--window-tg", type=float, default=2.0)
     ap.add_argument("--n-time", type=int, default=161)
     ap.add_argument("--tg-points", type=int, default=13)
     ap.add_argument("--tg-lo", type=float, default=0.7,
@@ -662,7 +662,6 @@ def main() -> None:
     ap.add_argument("--tg-hi", type=float, default=1.3,
                     help="length-scan window high edge as a fraction of t_g0 [1.3]")
     ap.add_argument("--chirp-degree", type=int, default=8)
-    ap.add_argument("--quartic-warn", type=float, default=0.25)
     ap.add_argument("--contrast-min", type=float, default=0.35)
     ap.add_argument("--time-rabi", action="store_true",
                     help="run the constant-drive cross-check too (off by default "
@@ -677,8 +676,6 @@ def main() -> None:
     ap.add_argument("--leak-max", type=float, default=None,
                     help="chevron row leakage rejection threshold (tune_up "
                          "default 0.35); raise it to keep rows at high drive")
-    ap.add_argument("--r2-min", type=float, default=None,
-                    help="Rabi ridge fit r2 floor (tune_up default 0.9)")
     ap.add_argument("--coupler-levels", type=int, default=None)
     ap.add_argument("--jobs", type=int, default=0)
     ap.add_argument("--gpu", action="store_true",
@@ -760,8 +757,6 @@ def main() -> None:
     map_kw: Dict[str, Any] = {}
     if args.leak_max is not None:
         map_kw["leak_max"] = float(args.leak_max)
-    if args.r2_min is not None:
-        map_kw["r2_min"] = float(args.r2_min)
 
     from snail_solver import find_stark_resonance as FSR
     print(f"device={args.device}  etas={[f'{e:g}' for e in etas]}  "
@@ -773,9 +768,9 @@ def main() -> None:
         eta_lo=args.eta_lo, eta_hi=args.eta_hi, amp_points=args.amp_points,
         wp_points=args.wp_points, wp_span_MHz=args.wp_span_MHz,
         adaptive_span=args.adaptive_span, span_linewidths=args.span_linewidths,
-        window_tg=args.window_tg, n_time=args.n_time, tg_points=args.tg_points,
+        n_time=args.n_time, tg_points=args.tg_points,
         tg_lo=args.tg_lo, tg_hi=args.tg_hi,
-        chirp_degree=args.chirp_degree, quartic_warn=args.quartic_warn,
+        chirp_degree=args.chirp_degree,
         contrast_min=args.contrast_min, do_time_rabi=args.time_rabi,
         post_chirp_points=args.post_chirp_points,
         flat_refit_length=args.flat_refit_length,
@@ -795,7 +790,7 @@ def main() -> None:
 
     print("\n=== gate quality vs drive ===")
     print(f"  {'eta*':>6} {'t_g/ns':>8} {'F_chirp':>9} {'F_flat':>9} "
-          f"{'leak_chirp':>11} {'leak_flat':>10} {'r2':>6}")
+          f"{'leak_chirp':>11} {'leak_flat':>10} {'misfit':>7}")
     for r in doc["rows"]:
         if not r.get("ok"):
             print(f"  {r['target_eta']:6.2f}   FAILED  {r['error']['type']}: "
@@ -804,7 +799,7 @@ def main() -> None:
         print(f"  {r['target_eta']:6.2f} {r['chirped']['t_g_ns']:8.2f} "
               f"{r['chirped']['F_avg']:9.5f} {r['flat']['F_avg']:9.5f} "
               f"{r['chirped']['leakage']:11.3e} {r['flat']['leakage']:10.3e} "
-              f"{r['rabi_fit']['r2']:6.3f}")
+              f"{(r.get('ridge_law') or {}).get('resid_MHz') or float('nan'):7.4f}")
     s = doc["summary"]
     print(f"  {s['n_ok']} ok, {s['n_failed']} failed, {s['seconds'] / 60:.1f} min")
 

@@ -348,13 +348,7 @@ def figure_for(eta, rows, outdir):
                  "real features, including a resonance that moves with drive.",
                  ha="left", va="bottom", fontsize=7.0, color=MUTED)
     # The caveats that survive the exclusions, computed from the rows.
-    n_nonconv = sum(1 for r in rows if r["ok"] and r.get("perturbative_ok") is False)
     caveats = []
-    if n_nonconv:
-        caveats.append(
-            f"shift law not converged (|k4 eta^4/k2 eta^2| > 0.25) at {n_nonconv}"
-            f"/{n_ok} calibrated columns: those chirps are candidates, not "
-            f"calibrations")
     if n_trunc:
         caveats.append(
             f"coupler occupation exceeds what 9 levels can represent at "

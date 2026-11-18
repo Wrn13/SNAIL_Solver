@@ -140,29 +140,18 @@ own as `eta_sweep.h5:/runs/eta1p8` wherever a path is taken (`tune_up --replot`)
 resulting gate, because the chirp and the carrier offset are themselves functions
 of the drive, so a range of drives cannot be scored against one calibration.
 
-**The Rabi ladder can use the gate's own envelope** (`--probe-shape gate`). The
-default ladder holds the amplitude CONSTANT, which measures the Stark law
-`δ = k2|η|² + k4|η|⁴` pointwise — but a constant probe at `|η| = 1.2` leaks 0.245
-(0.93 transiently), so the two-level chevron its centre fit assumes is gone, while the
-shaped pulse at the same peak leaks 4e-3. A shaped rung instead reports an average over
-its own envelope, and because the law is an even polynomial that average is *diagonal*
-in `{η², η⁴}` — so recovering the pointwise law is two divisions, `k2 = K2/M2`,
-`k4 = K4/M4`, and nothing downstream changes.
+**The Rabi ladder uses the gate's own envelope, and the chirp follows the measured
+ridge.** Each rung is a full iSWAP with the gate's envelope at peak `|η|` (a flat probe at
+`|η| = 1.2` leaks 0.245, 0.93 transiently; the shaped pulse at the same peak leaks 4e-3).
+The chirp is read off that ridge (`ridge_chirp.law_from_table`): followed through
+rejected rows, smoothed only to its own noise, split into a static offset and a
+drive-dependent part, and that part divided by the probe's `M2`, because a shaped rung
+reports the shift averaged over its envelope. No functional form is fitted.
 
-Which average is **derived, not chosen**: a chevron's centre weights the shift by
+The average is **derived, not chosen**: a chevron's centre weights the shift by
 `sin θ(t)`, the accumulated Rabi angle, which vanishes at both pulse ends (a `z`
-rotation does nothing at a pole of the Bloch sphere) and peaks mid-gate. That is
-`--moment-weighting rabi`, the default; `coupling` and `uniform` are the earlier guesses
-and both underestimate `k2`, by 19% and 2.1×. Re-pin it against ground truth whenever an
-envelope changes — `tune_up --cross-check-moments` runs a clean constant leg at weak
-drive and reports which convention reproduces it:
-
-```
-uv run python -m snail_solver.tune_up --device 4Gate4.5SNAIL.json \
-    --target-eta 0.45 --cross-check-moments --amp-points 7 --jobs 24
-```
-
-The derivation, the two-level confirmation, and why the same ladder cannot pin `M4` are
+rotation does nothing at a pole of the Bloch sphere) and peaks mid-gate
+(`M2 = 0.8303` on `sine_power m = 3`). The derivation and its two-level confirmation are
 in [docs/chirped-recursive-drag.md](docs/chirped-recursive-drag.md) (Addendum 5).
 
 **Analysis and figures**
@@ -215,7 +204,8 @@ uv run python -m snail_solver.subharmonic_gate_scan \
 coupling is a two-pump process, so `g ∝ η²` while its detuning is set by `δ` —
 past `η ≈ 1` a ±100 MHz scan goes *non-perturbative* (`g/|det| ≥ 1`) and
 recursive DRAG has no leading term to cancel. The dry run prints the feasibility
-table; columns carrying such a channel are refused unless `--force`.
+table; a column carrying such a channel is still calibrated and flagged
+`audit_nonperturbative`.
 
 **The solve is closed-system, so gate length is otherwise free.** Without
 `--t1-us` / `--t2-us` the ranking always prefers the weakest drive and ignores

@@ -48,13 +48,13 @@ RESIDUAL_CAP=${RESIDUAL_CAP:-1}
 TAG=${TAG:-fine}
 
 # Same physics as scripts/run_5mhz_ridge.sh except the offset grid.
-COMMON=(--device "$DEVICE" --branch above --probe-shape gate
+COMMON=(--device "$DEVICE" --branch above
         --coupler-levels "$LEVELS" --amp-points "$AMP"
         --wp-points "$WP_POINTS" --tg-points 9
         --chirp-max-passes 200 --max-drag-iters 12
         --t1-us 50 --t2-us 50
-        --chirp-free-fallback --drag-decouple-fallback
-        --keep-origin --target-eta "$ETA" --chirp-source ridge
+        --drag-decouple-fallback
+        --keep-origin --target-eta "$ETA"
         --residual-cap "$RESIDUAL_CAP"
         --column-workers "$WORKERS" --jobs "$JOBS")
 

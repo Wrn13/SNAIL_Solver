@@ -54,8 +54,7 @@ def pulse_for(delta, eta, variant):
     table = load_npz_rabi(os.path.join(D.RES, "passA_ridge", "columns",
                                        f"col_{D.col_tag(delta)}_rabi.npz"))
     t_g0 = nominal_t_g(cfg, eta)
-    law = law_from_table(table, cfg, eta, probe_shape=st["probe_shape"],
-                         moment_weighting=st["moment_weighting"], t_g_ns=t_g0,
+    law = law_from_table(table, cfg, eta, t_g_ns=t_g0,
                          contrast_min=float(st["contrast_min"]))
     chans = {"bare": None, "chirp": None,
              "drag": c["variants"]["drag"]["chans"],

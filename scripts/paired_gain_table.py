@@ -60,14 +60,8 @@ def load(path, variant, drop_excluded=False):
 #: reason code -> how to say it: different failures to measure a chirp, and a reader
 #: needs to know which one hit their detuning.
 _WHY = {
-    "stark_crossing": "the ridge changed transition inside the drive sweep",
-    "unmeasurable_chirp": "the fit failed while the law still swept a real shift",
-    "railed_ridge": "the ridge railed; no shift law was fitted at all",
-    # run_tune_up's own name for what the back-fill classifier
-    # (backfill_chirp_exclusions.py) calls the two above; both must resolve, or a
-    # re-analysed grid and a fresh one describe the same column differently.
-    "chirp_not_converged": "delta0 + k2|eta|^2 + k4|eta|^4 does not describe the "
-                           "measured ridge, though a real shift is there",
+    "unmeasurable_chirp": "the ridge had no usable row to chirp along",
+    "railed_ridge": "the ridge railed at its scan edge",
 }
 
 
@@ -191,19 +185,6 @@ def main(argv):
             d, v, was_excl = hit
             note = "   [chirp unmeasurable here -- DRAG-only gate]" if was_excl else ""
             print(f"    {label:<11} delta={d:+5d} MHz  1-F={v:.3e}{note}")
-
-        # A chirp from a non-converged law is not evidence either way: list them.
-        for path, label in ((nodrag_path, "chirp"), (drag_path, "chirp+DRAG")):
-            bad = [(_dmhz(r), r.get("quartic_fraction"))
-                   for r in json.load(open(path))
-                   if _eta(r) == eta and r.get("ok")
-                   and r.get("perturbative_ok") is False]
-            if bad:
-                print(f"\n  {label}: shift law NOT converged (quartic fraction "
-                      f"above the warn threshold) at {len(bad)} solved column(s):")
-                for d, q in sorted(bad):
-                    inpair = " [in the paired set]" if d in triple else ""
-                    print(f"    delta={d:+5d}  quartic fraction {q:7.2f}{inpair}")
 
         print()
         if excl.get(eta):
