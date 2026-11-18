@@ -6,7 +6,9 @@ converged in coupler levels (see levels_check/ for the 24/32-level re-runs).
 
 Reads OUT/g4_*/ and OUT/lowwp/g4_*/ rows (whatever exists), writes
   OUT/figs/g4_leak_overheated.png   leakage map, overheated points blotted red
-  OUT/figs/g4_leak_valid.png        the same map with overheated points removed (white)
+  OUT/figs/g4_leak_valid.png        the same map, every point shown with its leakage and no
+                                    overheat marking (2026-11-17); --hot-color white/black
+                                    paints the overheated points instead
   OUT/figs/g4_leak_threshold.png    green where leakage < --good (1e-2), black elsewhere
 Cells not computed yet are light grey.
 
@@ -60,6 +62,9 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--thresh", type=float, default=1e-3)
     ap.add_argument("--good", type=float, default=1e-2, help="green below this leakage")
+    ap.add_argument("--hot-color", default="none",
+                    help="colour painted over the overheated points on g4_leak_valid.png; "
+                         "'none' (default, 2026-11-17) shows every point's leakage unmarked")
     a = ap.parse_args()
     data, K = load(a.out), kerr(a.out)
     g4s = np.array(sorted(data))
@@ -89,10 +94,12 @@ def main():
         Z = np.ma.masked_invalid(np.maximum(L, 1e-6))
         if mask_hot:
             Z = np.ma.masked_where(hot | ~have, Z)
+        else:
+            Z = np.ma.masked_where(~have, Z)
         pm = ax.pcolormesh(ew, eg, Z, norm=norm, cmap=cmap, shading="flat", rasterized=True)
-        if mask_hot:                                      # removed points: white, not grey
+        if mask_hot:                                      # overheated points: --hot-color, not grey
             W = np.ma.masked_where(~hot, np.ones_like(L))
-            ax.pcolormesh(ew, eg, W, cmap=mcolors.ListedColormap(["white"]), shading="flat",
+            ax.pcolormesh(ew, eg, W, cmap=mcolors.ListedColormap([a.hot_color]), shading="flat",
                           rasterized=True)
         if blot:
             R = np.ma.masked_where(~hot, np.ones_like(L))
@@ -111,8 +118,8 @@ def main():
         if blot:
             handles.insert(0, Patch(color="#e0201b", label=f"overheated coupler ({nh} of {n} points)"))
         if mask_hot:
-            handles.insert(0, Patch(facecolor="white", edgecolor="0.6",
-                                    label=f"overheated, removed ({nh} of {n} points)"))
+            handles.insert(0, Patch(facecolor=a.hot_color, edgecolor="0.6",
+                                    label=f"overheated coupler ({nh} of {n} points)"))
         handles.append(plt.Line2D([], [], color="#2a78d6", ls="--", label="Kerr-free g4 = 3.54 MHz"))
         ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(0, -0.08), ncol=3,
                   frameon=False, fontsize=9)
@@ -128,8 +135,10 @@ def main():
            f"> {a.thresh:g} during the pulse")
     frame("Uncalibrated gate leakage vs ω_p and g4, overheated couplers in red\n" + sub,
           "g4_leak_overheated.png", mask_hot=False, blot=True)
-    frame("Uncalibrated gate leakage vs ω_p and g4, valid (not overheated) points only\n" + sub,
-          "g4_leak_valid.png", mask_hot=True, blot=False)
+    paint = a.hot_color.lower() != "none"
+    frame((f"Uncalibrated gate leakage vs ω_p and g4, overheated couplers in {a.hot_color}\n" + sub)
+          if paint else f"Uncalibrated gate leakage vs ω_p and g4, all points\n|η| = {ETA}, 16 coupler levels",
+          "g4_leak_valid.png", mask_hot=paint, blot=False)
 
     # binary map: leakage < good -> green, else black; not computed -> grey
     good = have & (L < a.good)
