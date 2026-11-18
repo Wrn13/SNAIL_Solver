@@ -7,9 +7,11 @@ Hardware-style gate tune-up: Rabi -> chirp -> fix the amplitude -> fit the lengt
 1. **Rabi**: measure the resonant drive frequency AS A FUNCTION of drive strength.
 2. **Chirp**: build delta(t) tracking that shift through the pulse.
 3. **Fix the amplitude** at a chosen peak |eta*|.
-4. **Length is then the only free parameter**, fitted from a time-Rabi.
+4. **Length is then the only free parameter**, fitted on the shaped gate.
 5. **DRAG** shifts the detuning, so calibrate it separately and iterate, because
    the chirp and DRAG are mutually coupled (see `run_tune_up`).
+
+Figures for every stage are in :mod:`snail_solver.tune_up_plots`.
 
 Pitfalls in step 1
 ------------------
@@ -181,7 +183,7 @@ def fixed_span_MHz(config: Dict[str, Any], target_eta: float, eta_hi: float = 1.
 
     Linewidth is the exchange rate ``Omega ~ 1/(2 t_g(|eta|))`` and t_g shrinks with
     drive, so the STRONGEST row (``eta_hi * target_eta``) sets the span. Passed as
-    ``wp_span_MHz`` it puts every row on one offset grid, which :func:`plot_chirp_ridge`
+    ``wp_span_MHz`` it puts every row on one offset grid, which :func:`tune_up_plots.plot_chirp_ridge`
     requires (it does not interpolate).
     """
     e_max = float(eta_hi) * float(target_eta)
@@ -193,7 +195,7 @@ def ridge_span_MHz(config: Dict[str, Any], target_eta: float, *, eta_lo: float =
                    eta_hi: float = 1.0, span_linewidths: float = 4.0,
                    wp_points: int = 25, pts_per_hwhm: float = 3.0,
                    logger=None) -> tuple:
-    """The fixed ``wp_span_MHz`` :func:`plot_chirp_ridge` needs, AND the ``wp_points``
+    """The fixed ``wp_span_MHz`` :func:`tune_up_plots.plot_chirp_ridge` needs, AND the ``wp_points``
     that span demands -- returned together because one without the other is a trap.
 
     A span sized for the strongest row UNDERSAMPLES the weak rows, whose HWHM shrinks
@@ -278,7 +280,7 @@ def verify_eta_matches_ns(config: Dict[str, Any], target_eta: float, *,
     dict
         ``eta_nominal``, ``sqrt_ns_peak``, ``ratio = sqrt_ns_peak / eta_nominal``,
         ``target_eta``, ``shape``, and ``rows`` (per-row ``times_ns``, ``n_s_t``,
-        ``eta_nominal``, ``t_g_ns``) for :func:`plot_eta_vs_ns`.
+        ``eta_nominal``, ``t_g_ns``) for :func:`tune_up_plots.plot_eta_vs_ns`.
     """
     from snail_solver import find_stark_resonance as FSR
 
@@ -317,59 +319,6 @@ def verify_eta_matches_ns(config: Dict[str, Any], target_eta: float, *,
     ratio = sqrt_ns_peak / eta_nominal
     return {"eta_nominal": eta_nominal, "sqrt_ns_peak": sqrt_ns_peak, "ratio": ratio,
             "target_eta": float(target_eta), "shape": shape, "rows": rows}
-
-
-def plot_eta_vs_ns(result: Dict[str, Any], out: str = "figs/eta_vs_ns.png",
-                   title: Optional[str] = None) -> str:
-    """Render :func:`verify_eta_matches_ns`; returns the path written.
-
-    Top row: measured ``sqrt(<n_s(t)>)`` against the nominal ``|eta(t)|`` per drive.
-    Bottom: ``sqrt(max n_s)`` vs nominal ``eta`` with a ``y = x`` reference; a
-    departure that GROWS with drive means the eta axis is mislabelled there.
-    """
-    from snail_solver.envelope import RaisedCosine
-    plt = _pyplot()
-
-    rows = result["rows"]
-    n = len(rows)
-    fig = plt.figure(figsize=(3.4 * n, 7.2), layout="constrained")
-    gs = fig.add_gridspec(2, n, height_ratios=[1.0, 1.3])
-
-    for i, row in enumerate(rows):
-        ax = fig.add_subplot(gs[0, i])
-        ts = np.asarray(row["times_ns"], dtype=float)
-        ax.plot(ts, np.sqrt(np.clip(row["n_s_t"], 0.0, None)), "-", lw=2.0,
-               color=_C_LORENTZ, label=r"measured $\sqrt{\langle n_s(t)\rangle}$")
-        if result["shape"] == "raised_cosine":
-            env = np.asarray(RaisedCosine(row["eta_nominal"], row["t_g_ns"]).value_at(ts))
-        else:
-            env = np.full_like(ts, row["eta_nominal"])
-        ax.plot(ts, env, "--", lw=1.6, color=_C_INK, label=r"nominal $|\eta(t)|$")
-        ax.set_title(rf"$\eta_{{nom}}$ = {row['eta_nominal']:.3f}", fontsize=9)
-        ax.set_xlabel("time (ns)")
-        ax.grid(alpha=0.25)
-        if i == 0:
-            ax.set_ylabel(r"$|\eta|$")
-            ax.legend(fontsize=7, framealpha=0.9, loc="upper right")
-
-    axr = fig.add_subplot(gs[1, :])
-    eta_nom = np.asarray(result["eta_nominal"], dtype=float)
-    sqrt_ns = np.asarray(result["sqrt_ns_peak"], dtype=float)
-    axr.plot(eta_nom, sqrt_ns, "o-", ms=8, lw=1.4, color=_C_LORENTZ,
-             label=r"measured $\sqrt{\max_t\langle n_s(t)\rangle}$")
-    hi = float(max(np.nanmax(eta_nom), np.nanmax(sqrt_ns)) * 1.08)
-    axr.plot([0.0, hi], [0.0, hi], "--", lw=1.6, color=_C_INK,
-             label=r"$y=x$ (label matches $n_s$)")
-    axr.axvline(result["target_eta"], color=_C_VERTEX, ls=":", lw=1.6,
-                label=f"target_eta={result['target_eta']:.2f}")
-    axr.set_xlabel(r"nominal $\eta$ (what the pulse was built to have)")
-    axr.set_ylabel(r"measured $\sqrt{\langle n_s\rangle}$ (coupler occupation)")
-    axr.set_title("does eta still mean sqrt(n_s)?", fontsize=11)
-    axr.legend(fontsize=8, framealpha=0.9)
-    axr.grid(alpha=0.25)
-
-    fig.suptitle(title or f"eta vs sqrt(n_s), shape={result['shape']}", fontsize=12)
-    return _savefig(fig, out)
 
 
 # ===========================================================================
@@ -525,6 +474,29 @@ class StarkCrossingInSweep(RabiFitError):
 #: either side) means the centre-finder CHANGED TRANSITION: the Stark shift is
 #: continuous in drive and cannot step.
 CONTINUITY_STEPS = 4.0
+
+
+def _ridge_step(ridge: np.ndarray) -> Optional[tuple]:
+    """``(row index, jump MHz, median step MHz)`` of a ridge that STEPS and settles,
+    else None.
+
+    A step only counts if what follows settles (a single wild row is noise, a
+    monotone steepening is physics): it must exceed :data:`CONTINUITY_STEPS` times
+    both the median step and the typical step on each side, with >= 3 steps each side.
+    """
+    fin = np.flatnonzero(np.isfinite(ridge))
+    if fin.size < 8:
+        return None
+    d = np.abs(np.diff(ridge[fin]))
+    med = float(np.median(d))
+    j = int(np.argmax(d))
+    lo, hi = d[:j], d[j + 1:]
+    local = max(float(np.median(lo)) if lo.size else 0.0,
+                float(np.median(hi)) if hi.size else 0.0)
+    if (med > 0 and lo.size >= 3 and hi.size >= 3
+            and d[j] > CONTINUITY_STEPS * max(med, local)):
+        return int(fin[j]), float(d[j]), med
+    return None
 
 
 def rabi_shift_table(config: Dict[str, Any], target_eta: float, *,
@@ -718,46 +690,26 @@ def rabi_shift_table(config: Dict[str, Any], target_eta: float, *,
 
     # The Stark shift is CONTINUOUS in drive, so a ridge that holds one level, jumps,
     # and holds another means the centre-finder locked onto a DIFFERENT TRANSITION
-    # from some drive up. The branch continuous with the BOTTOM of the sweep (where
-    # the shift -> 0) is the real one. E.g. delta = +85 MHz, eta* = 1.3 (2026-09-22):
-    # a +1.43 MHz step (~50x the median) where the hwhm spikes, then smooth on a new
-    # level; all 25 r2 failures on that grid looked like this. No chirp is built
-    # through it; the column is reported as a CROSSING instead.
-    _fin = np.flatnonzero(np.isfinite(ridge))
+    # from some drive up (delta = +85 MHz, eta* = 1.3, 2026-09-22: a +1.43 MHz step,
+    # ~50x the median, where the hwhm spikes). The ridge law follows it; the caller
+    # records the crossing.
     partial["stark_crossing_eta"] = None
-    if _fin.size >= 8:
-        _d = np.abs(np.diff(ridge[_fin]))
-        _med = float(np.median(_d))
-        _j = int(np.argmax(_d))
-        # A step only counts if what follows SETTLES (a single wild row is noise, a
-        # monotone steepening is physics): compare against the typical step each side.
-        _lo, _hi = _d[:_j], _d[_j + 1:]
-        _local = max(float(np.median(_lo)) if _lo.size else 0.0,
-                     float(np.median(_hi)) if _hi.size else 0.0)
-        if (_med > 0 and _lo.size >= 3 and _hi.size >= 3
-                and _d[_j] > CONTINUITY_STEPS * max(_med, _local)):
-            _eta_c = float(eta[_fin[_j]])
-            if logger:
-                logger.info(
-                    f"  rabi: the ridge STEPS {_d[_j]:.3f} MHz between |eta| = "
-                    f"{_eta_c:.4f} and {eta[_fin[_j + 1]]:.4f}, against a "
-                    f"{_med:.3f} MHz median step, and then settles on the new level. "
-                    f"A Stark shift is continuous in drive, so this is the "
-                    f"centre-finder tracking a DIFFERENT transition above "
-                    f"|eta| = {_eta_c:.3f} -- an avoided crossing inside the sweep.")
-            partial["stark_crossing_eta"] = _eta_c
-            raise StarkCrossingInSweep(
-                f"the measured ridge steps {_d[_j]:.3f} MHz at |eta| = {_eta_c:.4f} "
-                f"({_d[_j] / max(_med, 1e-12):.0f}x the median step) and then holds "
-                f"the new level. The Stark shift is continuous in drive, so above "
-                f"that drive the chevron centre is a DIFFERENT transition -- the "
-                f"correct one has left the window or is buried under a competing "
-                f"peak. eta* = {target_eta:g} sits above the crossing, so a chirp "
-                f"here would be built from mis-tracked rows, and the law fitted "
-                f"below would have to be extrapolated across the crossing to reach "
-                f"the operating point. Widen --span-linewidths so the correct peak "
-                f"is inside the window, or lower --eta-hi / the target drive to stay "
-                f"below |eta| = {_eta_c:.3f}.", partial, crossing_eta=_eta_c)
+    step_at = _ridge_step(ridge)
+    if step_at is not None:
+        j, jump, med = step_at
+        _eta_c = float(eta[j])
+        if logger:
+            logger.info(f"  rabi: the ridge STEPS {jump:.3f} MHz above |eta| = "
+                        f"{_eta_c:.4f} ({jump / max(med, 1e-12):.0f}x the median "
+                        f"step) and settles on the new level: an avoided crossing "
+                        f"inside the sweep")
+        partial["stark_crossing_eta"] = _eta_c
+        raise StarkCrossingInSweep(
+            f"the measured ridge steps {jump:.3f} MHz at |eta| = {_eta_c:.4f} "
+            f"({jump / max(med, 1e-12):.0f}x the median step) and then holds the new "
+            f"level: above that drive the chevron centre is a DIFFERENT transition. "
+            f"Widen --span-linewidths to keep the original peak in the window, or "
+            f"stay below |eta| = {_eta_c:.3f}.", partial, crossing_eta=_eta_c)
 
     # No law is fitted here: the chirp is read off this ridge by
     # `ridge_chirp.law_from_table`, which re-derives it from the chevrons and judges
@@ -1060,322 +1012,6 @@ def chirp_from_measured_shift(table: Dict[str, Any], target_eta: Optional[float]
 
 
 # ===========================================================================
-# Seeing what was fitted
-# ===========================================================================
-#: Palette colours fixed by ROLE in every panel: Lorentzian blue, parabolic vertex
-#: orange, ink grey, leakage aqua.
-_C_LORENTZ = "#2a78d6"
-_C_VERTEX = "#eb6834"
-_C_INK = "#52514e"
-_C_LEAK = "#1baf7a"
-
-
-def _pyplot():
-    """Headless pyplot with the literature style applied when available."""
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    try:
-        from snail_solver.plot_results import set_literature_style
-        set_literature_style()
-    except Exception:                                        # style is a nicety
-        pass
-    return plt
-
-
-def _savefig(fig, out: str) -> str:
-    """Write `fig` to `out` (creating its directory), close it, return `out`."""
-    import matplotlib.pyplot as plt
-    if os.path.dirname(out):
-        os.makedirs(os.path.dirname(out), exist_ok=True)
-    fig.savefig(out, dpi=150, bbox_inches="tight")
-    plt.close(fig)
-    return out
-
-
-def plot_rabi_table(table: Dict[str, Any], out: str = "figs/rabi_chevrons.png",
-                    title: Optional[str] = None) -> str:
-    """Render the Rabi sweep: every chevron, its envelope fit, and the shift curve.
-
-    One row per drive strength: the raw chevron; the leakage raster
-    (``P_leak = norm - P01 - P10``) on the same grid; the Rabi oscillation on resonance
-    and one HWHM off (if the on-resonance trace doesn't reach 1 and come back, there
-    is no well-defined centre); and the max-over-time envelope with its Lorentzian.
-    Centre and parabolic vertex are drawn together because their disagreement is the
-    diagnostic of a non-two-level lineshape. Bottom band: resonance vs |eta| with the
-    fitted law, and leakage vs |eta|.
-
-    Accepts the partial table carried by :class:`RabiFitError`. Returns the path.
-    """
-    plt = _pyplot()
-    from matplotlib.colors import LinearSegmentedColormap
-
-    chevrons = list(table.get("chevrons", []))
-    if not chevrons:
-        raise ValueError("no chevrons to plot")
-    eta = np.asarray(table["eta"], dtype=float)
-    # A replayed table has no ridge of its own until step 1b writes one back.
-    ridge = np.asarray(table.get("delta_MHz", np.full(eta.size, np.nan)), dtype=float)
-    leakage = np.asarray(table.get("leakage", np.full(eta.size, np.nan)), dtype=float)
-    n = len(chevrons)
-    # Single-hue ramp for leakage rasters: color follows the entity (leakage is
-    # always _C_LEAK), rather than a second multi-hue map competing with viridis.
-    leak_cmap = LinearSegmentedColormap.from_list("leak", ["#ffffff", _C_LEAK])
-
-    fig = plt.figure(figsize=(21.0, 2.9 * n + 3.4), layout="constrained")
-    gs = fig.add_gridspec(n + 1, 4, width_ratios=[1.0, 1.0, 0.95, 1.1],
-                          height_ratios=[2.9] * n + [3.4])
-    axes = np.array([[fig.add_subplot(gs[r, c]) for c in range(4)]
-                     for r in range(n)])
-    for i, ch in enumerate(chevrons):
-        ax0, axL, axt, ax1 = axes[i, 0], axes[i, 1], axes[i, 2], axes[i, 3]
-        off = np.asarray(ch["offsets_GHz"], dtype=float) * 1e3
-        m = np.asarray(ch["metric"], dtype=float)
-        cen, vtx = ch["fit"]["center_GHz"] * 1e3, ch["fit"]["vertex_GHz"] * 1e3
-        dropped = ch.get("dropped")
-        leak_env = np.asarray(ch.get("leak_at_metric", np.full_like(off, np.nan)),
-                              dtype=float)
-
-        if "P10" in ch:
-            # sequential magnitude -> one perceptually uniform ramp, pinned to [0, 1]
-            # so every row is directly comparable to every other
-            mesh = ax0.pcolormesh(off, np.asarray(ch["times_ns"], dtype=float),
-                                  np.asarray(ch["P10"], dtype=float).T,
-                                  shading="auto", cmap="viridis", vmin=0.0, vmax=1.0)
-            fig.colorbar(mesh, ax=ax0, label=r"$P(|10\rangle)$", pad=0.02)
-        ax0.axvline(cen, color=_C_LORENTZ, ls="--", lw=1.6)
-        ax0.set_ylabel("time (ns)")
-        ax0.set_title(rf"$|\eta|$ = {ch['eta']:.3f}   "
-                      rf"({ch['window_ns']:.0f} ns window)", fontsize=10)
-
-        # -- where the population that ISN'T P10 actually is ---------------------
-        if "P_leak" in ch:
-            meshL = axL.pcolormesh(off, np.asarray(ch["times_ns"], dtype=float),
-                                   np.asarray(ch["P_leak"], dtype=float).T,
-                                   shading="auto", cmap=leak_cmap, vmin=0.0, vmax=1.0)
-            fig.colorbar(meshL, ax=axL, label=r"$P_{leak}$", pad=0.02)
-        axL.axvline(cen, color=_C_LORENTZ, ls="--", lw=1.6)
-        lb = ch.get("leak_breakdown", {})
-        leak_row = leakage[i] if i < leakage.size else float("nan")
-        axL.set_title(rf"leak {leak_row:.2f} at centre "
-                      rf"(coupler {lb.get('coupler', float('nan')):.2f}, "
-                      rf"$|f\rangle$ {lb.get('f_a', 0.0) + lb.get('f_b', 0.0):.2f}, "
-                      rf"$|11\rangle$ {lb.get('double', float('nan')):.2f})", fontsize=8)
-
-        # -- the oscillation itself, on resonance and one linewidth away ---------
-        if "P10" in ch:
-            P = np.asarray(ch["P10"], dtype=float)
-            P01 = np.asarray(ch.get("P01", np.full_like(P, np.nan)), dtype=float)
-            P_leak_full = np.asarray(ch.get("P_leak", np.full_like(P, np.nan)), dtype=float)
-            ts = np.asarray(ch["times_ns"], dtype=float)
-            hw = ch["fit"].get("hwhm_GHz", np.nan) * 1e3
-            j_on = int(np.argmin(np.abs(off - cen)))
-            axt.plot(ts, P[j_on], "-", lw=2.0, color=_C_LORENTZ,
-                     label=rf"on resonance ({off[j_on]:+.2f} MHz)")
-            axt.plot(ts, P01[j_on], "-", lw=1.4, color=_C_INK, alpha=0.6,
-                     label=r"$P(|01\rangle)$")
-            axt.plot(ts, P_leak_full[j_on], "--", lw=1.4, color=_C_LEAK,
-                     label=r"$P_{leak}$")
-            if np.isfinite(hw):
-                j_off = int(np.argmin(np.abs(off - (cen + hw))))
-                if j_off != j_on:
-                    axt.plot(ts, P[j_off], "-", lw=1.6, color=_C_VERTEX, alpha=0.85,
-                             label=rf"+1 HWHM ({off[j_off]:+.2f} MHz)")
-            axt.axhline(1.0, color=_C_INK, ls=":", lw=1.0)
-            axt.set_ylim(-0.03, 1.22)      # headroom so the legend clears the trace
-            axt.set_ylabel(r"$P(|10\rangle)$")
-            axt.set_title(rf"Rabi oscillation, peak {P[j_on].max():.3f}", fontsize=9)
-            axt.legend(fontsize=6.5, framealpha=0.95, loc="upper right",
-                       ncol=2, borderaxespad=0.3)
-            axt.grid(alpha=0.25)
-
-        ax1.plot(off, m, "o", ms=4.5, color=_C_INK, label="max-over-time $P(|10\\rangle)$")
-        if np.any(np.isfinite(leak_env)):
-            ax1.plot(off, leak_env, "--", lw=1.4, color=_C_LEAK, label=r"leak at metric")
-        f = ch["fit"]
-        if np.isfinite(f.get("hwhm_GHz", np.nan)) and f.get("ok"):
-            xs = np.linspace(off.min(), off.max(), 400)
-            w, d, b = f["hwhm_GHz"] * 1e3, f["depth"], f.get("base", 0.0)
-            ax1.plot(xs, d * w ** 2 / (w ** 2 + (xs - cen) ** 2) + b,
-                     "-", lw=2.0, color=_C_LORENTZ,
-                     label=rf"Lorentzian, HWHM {w:.1f} MHz")
-        ax1.axvline(cen, color=_C_LORENTZ, ls="--", lw=1.6,
-                    label=f"centre {cen:+.2f} MHz")
-        ax1.axvline(vtx, color=_C_VERTEX, ls=":", lw=1.8,
-                    label=f"parabolic vertex {vtx:+.2f} MHz")
-        gap = abs(cen - vtx)
-        q = ch.get("quality", {})
-        note = (f"contrast {np.nanmax(m) - np.nanmin(m):.2f}   estimators differ "
-               f"{gap:.2f} MHz   leak {leakage[i] if i < leakage.size else float('nan'):.2f}"
-               f"   quality {q.get('weight', float('nan')):.2f}")
-        if dropped:
-            note += f"   DROPPED ({dropped})"
-        ax1.set_title(note, fontsize=8.5,
-                      color=("#b3261e" if dropped else _C_INK))
-        ax1.legend(fontsize=6.5, framealpha=0.95, loc="upper left",
-                   borderaxespad=0.4)
-        ax1.grid(alpha=0.25)
-        if i == n - 1:
-            for ax in (ax0, axL, ax1):
-                ax.set_xlabel(r"pump offset from $|\omega_b-\omega_a|$ (MHz)")
-            axt.set_xlabel("time (ns)")
-
-    # -- the result: resonance vs drive (left) and leakage vs drive (right) -----
-    axr = fig.add_subplot(gs[n, :2])
-    axLr = fig.add_subplot(gs[n, 2:])
-    ok = np.isfinite(ridge)
-    axr.plot(eta[ok], ridge[ok], "o", ms=7, color=_C_LORENTZ, label="located resonance")
-    if (~ok).any():
-        reasons = sorted({ch.get("dropped") for ch in chevrons if ch.get("dropped")})
-        axr.plot(eta[~ok], np.zeros((~ok).sum()), "x", ms=9, color=_C_VERTEX,
-                 label=f"dropped ({', '.join(reasons)})" if reasons else "dropped")
-    axr.set_xlabel(r"drive strength $|\eta|$")
-    axr.set_ylabel("resonance offset (MHz)")
-    axr.set_title("the shift curve the chirp is built from", fontsize=10)
-    axr.legend(fontsize=8, framealpha=0.9)
-    axr.grid(alpha=0.25)
-
-    axLr.plot(eta, leakage, "o-", ms=7, lw=1.4, color=_C_LEAK, label="leak at resonance")
-    axLr.set_title("leakage vs drive", fontsize=10)
-    axLr.axvline(float(table["target_eta"]), color=_C_INK, ls=":", lw=1.4,
-                label=f"target_eta={float(table['target_eta']):.2f}")
-    axLr.set_xlabel(r"drive strength $|\eta|$")
-    axLr.set_ylabel(r"$P_{leak}$ at the located resonance")
-    axLr.set_ylim(-0.03, 1.03)
-    axLr.legend(fontsize=8, framealpha=0.9)
-    axLr.grid(alpha=0.25)
-
-    fig.suptitle(title or (rf"Rabi sweep: resonance vs drive, "
-                           rf"$\eta^*$ = {table['target_eta']:.2f}"), fontsize=12)
-    return _savefig(fig, out)
-
-
-def _cell_edges(centers: np.ndarray) -> np.ndarray:
-    """Quad edges bracketing `centers`, for a `pcolormesh` with `shading="flat"`.
-
-    Midpoints inside, half a step beyond each end; the ridge map stacks rows on
-    DIFFERENT offset grids one quad row at a time. A single point gets a unit cell.
-    """
-    c = np.asarray(centers, dtype=float)
-    if c.size == 0:
-        return np.zeros(0, dtype=float)
-    if c.size == 1:
-        return np.array([c[0] - 0.5, c[0] + 0.5])
-    mid = 0.5 * (c[:-1] + c[1:])
-    return np.concatenate([[c[0] - (mid[0] - c[0])], mid,
-                           [c[-1] + (c[-1] - mid[-1])]])
-
-
-def plot_chirp_ridge(table: Dict[str, Any], proj: Dict[str, Any], wp_offset_GHz: float,
-                     t_g: float, out: str = "figs/chirp_ridge.png",
-                     title: Optional[str] = None,
-                     shape: Optional[str] = None,
-                     shape_kw: Optional[Dict[str, Any]] = None,
-                     ridge_law: Optional[Dict[str, Any]] = None) -> str:
-    """Overlay the chirp's pump trajectory on the Rabi map itself, not just its fit.
-
-    `shape`/`shape_kw` (``shape_config(config)``) map time to drive along the pulse
-    actually played; omitted, a raised cosine is assumed, which misplaces the chirp
-    vertically on any other envelope. `ridge_law` (``stages.ridge_law``) supplies the
-    ridge the chirp was built from, including rows the tracker recovered (drawn red);
-    a replayed table carries no ``delta_MHz`` of its own.
-
-    Qiu et al. 2023 (arXiv:2306.10162) Fig. 4b: pump frequency on x, drive on y, the
-    Rabi metric as colour, with the chirp's instantaneous frequency riding the
-    Stark-shifted ridge and a flat carrier at the same mean offset for contrast.
-
-    NO INTERPOLATION: each row is drawn at its own measured offsets, so per-row
-    adaptive spans render fine; resolution comes from more ``amp_points``/
-    ``wp_points``. A table with no fitted law (a failed column) still draws, and
-    rejected rows are marked. Past `measured_eta_max` (horizontal line) the ridge is
-    extrapolated. This is a DEFINITIONAL self-consistency check; the independent one
-    is the shaped-chevron residual in `run_tune_up` or ``chirp_ablation``.
-
-    Returns the path written.
-    """
-    from snail_solver.envelope import Chirp, RaisedCosine
-    plt = _pyplot()
-
-    chevrons = list(table.get("chevrons", []))
-    if not chevrons:
-        raise ValueError("no chevrons to plot")
-    eta = np.asarray(table["eta"], dtype=float)
-    ridge = np.asarray(table.get("delta_MHz", np.full(eta.shape, np.nan)),
-                       dtype=float)
-    status = None
-    if ridge_law is not None and ridge_law.get("ridge_MHz") is not None:
-        eta = np.asarray(ridge_law["ridge_eta"], dtype=float)
-        ridge = np.asarray(ridge_law["ridge_MHz"], dtype=float)
-        status = list(ridge_law.get("ridge_status") or [])
-    target_eta = float(proj["target_eta"])
-    measured_eta_max = float(proj.get("measured_eta_max", np.nanmax(eta)))
-
-    row_eta = np.array([float(c["eta"]) for c in chevrons])
-    row_off = [np.asarray(c["offsets_GHz"], dtype=float) * 1e3 for c in chevrons]
-    row_met = [np.asarray(c["metric"], dtype=float) for c in chevrons]
-    dropped = [c.get("dropped") for c in chevrons]
-    if status is not None and len(status) == len(chevrons):
-        dropped = [None if st in ("gated", "tracked") else st for st in status]
-
-    ts = np.linspace(0.0, float(t_g), 400)
-    if shape is not None:
-        _env = _shape_envelope(shape, shape_kw, float(t_g))
-        _env.amp = target_eta
-        eta_t = np.abs(np.asarray(_env.value_at(ts, np), dtype=complex))
-    else:
-        eta_t = np.asarray(RaisedCosine(target_eta, float(t_g)).value_at(ts))
-    chirp_MHz = 1e3 * (float(wp_offset_GHz)
-                       + np.asarray(Chirp(proj["coeffs_GHz"], float(t_g)).detuning(ts))
-                       / TWO_PI)
-    flat_MHz = np.full_like(ts, 1e3 * float(wp_offset_GHz))
-
-    fig, ax = plt.subplots(figsize=(7.2, 5.2), layout="constrained")
-    # One quad row per measured row on its OWN offset axis (edges, not centres).
-    y_edges = _cell_edges(row_eta)
-    mesh = None
-    for i, (off, met) in enumerate(zip(row_off, row_met)):
-        mesh = ax.pcolormesh(_cell_edges(off), y_edges[i:i + 2],
-                            met[None, :], shading="flat", cmap="viridis",
-                            vmin=0.0, vmax=1.0)
-    fig.colorbar(mesh, ax=ax, label=r"$P(|10\rangle)$ (max over time)", pad=0.02)
-
-    ys = np.linspace(float(row_eta.min()), float(max(row_eta.max(), target_eta)) * 1.02,
-                     300)
-    if target_eta > measured_eta_max:
-        ax.axhline(measured_eta_max, color=_C_VERTEX, ls=":", lw=1.6,
-                  label=f"measured up to |eta|={measured_eta_max:.2f}")
-    if ridge_law is not None and ridge_law.get("nodes_eta") is not None:
-        from snail_solver.ridge_chirp import shift_MHz
-        ax.plot(float(ridge_law.get("delta0", 0.0)) + shift_MHz(ridge_law, ys), ys,
-                "-", lw=1.4, color="white", alpha=0.85, label="ridge law")
-    _trk = (np.array([st == "tracked" for st in status]) if status is not None
-            and len(status) == len(ridge) else np.zeros(ridge.shape, bool))
-    ax.plot(ridge[~_trk], eta[~_trk], "o", ms=6, color="white", mec=_C_INK, mew=1.0,
-           label="measured ridge")
-    if _trk.any():
-        ax.plot(ridge[_trk], eta[_trk], "o", ms=6, color="#e34948", mec=_C_INK,
-               mew=1.0, label="ridge, tracked through a rejected row")
-    drop_eta = [e for e, d in zip(row_eta, dropped) if d]
-    if drop_eta:
-        ax.plot([0.0] * len(drop_eta), drop_eta, "x", ms=7, mew=1.6,
-               color=_C_VERTEX, transform=ax.get_yaxis_transform(),
-               clip_on=False,
-               label=f"dropped ({', '.join(sorted({str(d) for d in dropped if d}))})")
-    ax.plot(chirp_MHz, eta_t, "-", lw=2.6, color=_C_LORENTZ,
-           label="chirped pump (rides the ridge)")
-    ax.plot(flat_MHz, eta_t, "--", lw=2.0, color=_C_VERTEX,
-           label="flat carrier (same mean offset)")
-    ax.set_ylim(y_edges.min(), ys.max())
-    ax.set_xlim(min(o.min() for o in row_off), max(o.max() for o in row_off))
-    ax.set_ylabel(r"drive strength $|\eta|$ (the amplitude/voltage axis)")
-    ax.set_xlabel("pump frequency offset (MHz)")
-    ax.set_title(title or (rf"Rabi map with the chirp riding the ridge, "
-                          rf"$\eta^*$ = {target_eta:.2f}"), fontsize=11)
-    ax.legend(fontsize=7.5, framealpha=0.9, loc="best")
-    return _savefig(fig, out)
-
-
-# ===========================================================================
 # Post-chirp validation: does the calibrated chirp actually help, on the real
 # shaped gate, and up to what drive?
 # ===========================================================================
@@ -1431,7 +1067,7 @@ def post_chirp_table(config: Dict[str, Any], record: Dict[str, Any], *,
         should be ~0 where the chirp is valid), ``transfer_chirped``,
         ``transfer_flat``, ``leak_chirped``, ``leak_flat`` (all ``[n_rows]``),
         ``record``, ``compare_flat``, ``reproject_chirp``, ``rows`` (per-row
-        detail for :func:`plot_post_chirp_table`).
+        detail for :func:`tune_up_plots.plot_post_chirp_table`).
     """
     from snail_solver import find_stark_resonance as FSR
 
@@ -1519,154 +1155,6 @@ def post_chirp_table(config: Dict[str, Any], record: Dict[str, Any], *,
             "leak_chirped": leak_chirped, "leak_flat": leak_flat,
             "record": record, "compare_flat": compare_flat,
             "reproject_chirp": reproject_chirp, "rows": rows}
-
-
-def plot_post_chirp_table(post: Dict[str, Any], out: str = "figs/post_chirp_chevrons.png",
-                          title: Optional[str] = None,
-                          rabi_table: Optional[Dict[str, Any]] = None) -> str:
-    """Render :func:`post_chirp_table`: does the calibrated chirp actually help?
-
-    Per drive row: chirped raster; flat raster (same scale, A/B); envelopes with
-    leakage; time trace at ``wp_offset``. Bottom band: transfer, leakage and
-    resonance residual vs ``|eta|`` (residual ~0 where the chirp is valid), with the
-    measured Rabi ridge overlaid if `rabi_table` is given. Returns the path.
-    """
-    plt = _pyplot()
-
-    rows = list(post.get("rows", []))
-    if not rows:
-        raise ValueError("no rows to plot")
-    eta = np.asarray(post["eta"], dtype=float)
-    compare_flat = bool(post.get("compare_flat", False))
-    n = len(rows)
-    wp_MHz = float(post["record"]["wp_offset_GHz"]) * 1e3
-
-    ncols = 4 if compare_flat else 3
-    fig = plt.figure(figsize=(5.2 * ncols, 2.9 * n + 3.4), layout="constrained")
-    gs = fig.add_gridspec(n + 1, ncols, height_ratios=[2.9] * n + [3.4])
-    axes = np.array([[fig.add_subplot(gs[r, c]) for c in range(ncols)]
-                     for r in range(n)])
-
-    for i, row in enumerate(rows):
-        off = np.asarray(row["offsets_GHz"], dtype=float) * 1e3
-        chirped, flat = row["chirped"], row.get("flat")
-        show_flat = compare_flat and flat is not None
-        col = 0
-        ax_c = axes[i, col]; col += 1
-        mesh = ax_c.pcolormesh(off, np.arange(chirped["P10"].shape[1]),
-                               np.asarray(chirped["P10"], dtype=float).T,
-                               shading="auto", cmap="viridis", vmin=0.0, vmax=1.0)
-        fig.colorbar(mesh, ax=ax_c, label=r"$P(|10\rangle)$ (chirped)", pad=0.02)
-        ax_c.axvline(wp_MHz, color=_C_LORENTZ,
-                    ls="--", lw=1.6)
-        ax_c.set_title(rf"$|\eta|$ = {row['eta']:.3f}  chirped", fontsize=9)
-        ax_c.set_ylabel("time index")
-
-        if show_flat:
-            ax_f = axes[i, col]; col += 1
-            meshf = ax_f.pcolormesh(off, np.arange(flat["P10"].shape[1]),
-                                    np.asarray(flat["P10"], dtype=float).T,
-                                    shading="auto", cmap="viridis", vmin=0.0, vmax=1.0)
-            fig.colorbar(meshf, ax=ax_f, label=r"$P(|10\rangle)$ (flat)", pad=0.02)
-            ax_f.axvline(wp_MHz, color=_C_VERTEX,
-                        ls="--", lw=1.6)
-            ax_f.set_title(rf"$|\eta|$ = {row['eta']:.3f}  flat carrier", fontsize=9)
-
-        ax_e = axes[i, col]; col += 1
-        ax_e.plot(off, chirped["metric"], "-", lw=2.0, color=_C_LORENTZ,
-                 label="chirped")
-        ax_e.plot(off, chirped["leak_at_metric"], "--", lw=1.2, color=_C_LEAK, alpha=0.8,
-                 label="leak (chirped)")
-        if show_flat:
-            ax_e.plot(off, flat["metric"], "-", lw=1.6, color=_C_VERTEX, label="flat")
-            ax_e.plot(off, flat["leak_at_metric"], ":", lw=1.2, color=_C_LEAK, alpha=0.5,
-                     label="leak (flat)")
-        ax_e.axvline(wp_MHz, color=_C_INK,
-                    ls=":", lw=1.4, label="wp_offset")
-        ax_e.set_ylim(-0.03, 1.05)
-        ax_e.set_title(rf"P($t_g$) at wp_offset: {chirped['transfer_at_wp_offset']:.3f}"
-                       + (rf" vs {flat['transfer_at_wp_offset']:.3f}"
-                          if show_flat else ""), fontsize=8.5)
-        ax_e.legend(fontsize=6.5, framealpha=0.9, loc="upper left")
-        ax_e.grid(alpha=0.25)
-
-        ax_t = axes[i, col]
-        j_wp = int(np.argmin(np.abs(off - wp_MHz)))
-        ax_t.plot(np.asarray(chirped["P10"])[j_wp], "-", lw=2.0, color=_C_LORENTZ,
-                 label="chirped")
-        ax_t.plot(np.asarray(chirped["P_leak"])[j_wp], "--", lw=1.2, color=_C_LEAK,
-                 alpha=0.8, label="leak (chirped)")
-        if show_flat:
-            ax_t.plot(np.asarray(flat["P10"])[j_wp], "-", lw=1.6, color=_C_VERTEX,
-                     label="flat")
-            ax_t.plot(np.asarray(flat["P_leak"])[j_wp], ":", lw=1.2, color=_C_LEAK,
-                     alpha=0.5, label="leak (flat)")
-        ax_t.set_ylim(-0.03, 1.05)
-        ax_t.set_title("time trace at wp_offset", fontsize=8.5)
-        ax_t.legend(fontsize=6.5, framealpha=0.9, loc="upper left")
-        ax_t.grid(alpha=0.25)
-        if i == n - 1:
-            ax_c.set_xlabel(r"pump offset from $\omega_b-\omega_a$ (MHz)")
-            if show_flat:
-                axes[i, 1].set_xlabel(r"pump offset from $\omega_b-\omega_a$ (MHz)")
-            ax_e.set_xlabel(r"pump offset (MHz)")
-            ax_t.set_xlabel("time index")
-
-    # -- the money plots: transfer / leakage / residual vs drive -----------------
-    gsb = gs[n, :].subgridspec(1, 3)
-    ax_tr = fig.add_subplot(gsb[0, 0])
-    ax_lk = fig.add_subplot(gsb[0, 1])
-    ax_rs = fig.add_subplot(gsb[0, 2])
-
-    transfer_chirped = np.asarray(post["transfer_chirped"], dtype=float)
-    transfer_flat = np.asarray(post["transfer_flat"], dtype=float)
-    leak_chirped = np.asarray(post["leak_chirped"], dtype=float)
-    leak_flat = np.asarray(post["leak_flat"], dtype=float)
-    residual_MHz = np.asarray(post["residual_MHz"], dtype=float)
-    target_eta = float(post["record"]["target_eta"])
-
-    ax_tr.plot(eta, transfer_chirped, "o-", ms=6, lw=1.4, color=_C_LORENTZ,
-              label="chirped")
-    if compare_flat:
-        ax_tr.plot(eta, transfer_flat, "s--", ms=5, lw=1.4, color=_C_VERTEX,
-                  label="flat carrier")
-    ax_tr.axvline(target_eta, color=_C_INK, ls=":", lw=1.4)
-    ax_tr.set_xlabel(r"drive strength $|\eta|$")
-    ax_tr.set_ylabel(r"$P(|10\rangle)$ at wp_offset")
-    ax_tr.set_title("does the chirp help?", fontsize=10)
-    ax_tr.legend(fontsize=8, framealpha=0.9)
-    ax_tr.grid(alpha=0.25)
-
-    ax_lk.plot(eta, leak_chirped, "o-", ms=6, lw=1.4, color=_C_LEAK, label="chirped")
-    if compare_flat:
-        ax_lk.plot(eta, leak_flat, "s--", ms=5, lw=1.4, color=_C_INK, alpha=0.7,
-                  label="flat carrier")
-    ax_lk.axvline(target_eta, color=_C_INK, ls=":", lw=1.4)
-    ax_lk.set_xlabel(r"drive strength $|\eta|$")
-    ax_lk.set_ylabel(r"$P_{leak}$ at wp_offset")
-    ax_lk.set_title("leakage vs drive", fontsize=10)
-    ax_lk.legend(fontsize=8, framealpha=0.9)
-    ax_lk.grid(alpha=0.25)
-
-    ax_rs.plot(eta, residual_MHz, "o-", ms=6, lw=1.4, color=_C_LORENTZ,
-              label="chirped residual")
-    if rabi_table is not None:
-        rt_eta = np.asarray(rabi_table["eta"], dtype=float)
-        rt_ridge = np.asarray(rabi_table["delta_MHz"], dtype=float)
-        ok = np.isfinite(rt_ridge)
-        ax_rs.plot(rt_eta[ok], rt_ridge[ok], "x--", ms=6, lw=1.0, color=_C_INK,
-                  alpha=0.7, label="Rabi ridge")
-    ax_rs.axhline(0.0, color=_C_INK, ls=":", lw=1.2)
-    ax_rs.axvline(target_eta, color=_C_INK, ls=":", lw=1.4)
-    ax_rs.set_xlabel(r"drive strength $|\eta|$")
-    ax_rs.set_ylabel("located resonance - wp_offset (MHz)")
-    ax_rs.set_title("chirp residual vs drive", fontsize=10)
-    ax_rs.legend(fontsize=8, framealpha=0.9)
-    ax_rs.grid(alpha=0.25)
-
-    fig.suptitle(title or (rf"Post-chirp validation, "
-                           rf"$\eta^*$ = {target_eta:.2f}"), fontsize=12)
-    return _savefig(fig, out)
 
 
 # ===========================================================================
@@ -1996,6 +1484,211 @@ def _played_floors_GHz(channels, coeffs_GHz, t_g: float, n: int = 2001,
             if int(c.n_pump) else abs(float(c.beat_GHz)) for c in channels]
 
 
+def _measure_ridge(config: Dict[str, Any], target_eta: float, t_g0: float, *,
+                   rabi_table: Optional[Dict[str, Any]], common: Dict[str, Any],
+                   contrast_min: float, leak_max: Optional[float],
+                   noise_MHz: Optional[float], chirp_free_max_frac: float,
+                   log: logging.Logger) -> tuple:
+    """Steps 1 and 1b: the Rabi table (measured or replayed) and the ridge law.
+
+    Returns ``(table, law, chirp_free_reason, stark_crossing_eta)``; ``law`` is None
+    when the ridge has no usable row, and ``chirp_free_reason`` is None when there is
+    something to chirp along.
+    """
+    from snail_solver.ridge_chirp import law_from_table
+    log.info("step 1: Rabi (gate-shaped chevron per drive strength), DRAG OFF")
+    crossing = None
+    try:
+        if rabi_table is not None:
+            log.info("step 1: REPLAYING a stored Rabi table (no chevrons solved)")
+            table = dict(rabi_table)
+        else:
+            table = rabi_shift_table(config, target_eta, **common)
+    except StarkCrossingInSweep as exc:      # the ridge law follows a crossing
+        table, crossing = exc.table, exc.crossing_eta
+    except RabiFitError as exc:              # a railed ridge: judged below
+        table = exc.table
+
+    qkw = {"contrast_min": float(contrast_min)}
+    if leak_max is not None:
+        qkw["leak_max"] = float(leak_max)
+    try:
+        law = law_from_table(table, config, target_eta, noise_MHz=noise_MHz,
+                             t_g_ns=t_g0, **qkw)
+    except ValueError as exc:
+        log.warning(f"step 1b: no ridge law ({exc}); calibrating CHIRP-FREE "
+                    f"(an exclusion: nothing measured to chirp along)")
+        return table, None, "no_usable_ridge", crossing
+
+    if "delta_MHz" not in table:
+        # A replayed table has no ridge of its own: put back the one the law was
+        # built from (gated + tracked rows, NaN elsewhere).
+        te = np.asarray(table["eta"], dtype=float)
+        rd = np.full(te.shape, np.nan)
+        for e, r in zip(law.get("ridge_eta") or [], law.get("ridge_MHz") or []):
+            j = int(np.argmin(np.abs(te - float(e))))
+            if np.isclose(te[j], float(e), rtol=1e-6, atol=1e-9):
+                rd[j] = float(r)
+        table["delta_MHz"] = rd
+
+    if law["railed"]:
+        log.warning(f"step 1b: {law['n_railed']} ridge row(s) sit on their scan "
+                    f"edge -- not a measurement; calibrating CHIRP-FREE")
+        return table, law, "railed_ridge", crossing
+    if law["excursion_frac_linewidth"] <= float(chirp_free_max_frac):
+        log.info(f"step 1b: the ridge swings {law['excursion_MHz']:.3f} MHz at eta*, "
+                 f"{law['excursion_frac_linewidth']:.1%} of a half-linewidth: "
+                 f"nothing to chirp (an honest 1.00x)")
+        return table, law, "no_measurable_shift", crossing
+    log.info(f"step 1b: ridge over {law['n_used']} rows, misfit "
+             f"{law['resid_MHz']:.4f} MHz (tolerance {law['noise_MHz']:.4f}), swing "
+             f"{law['excursion_MHz']:.3f} MHz at eta* = "
+             f"{law['excursion_frac_linewidth']:.0%} of a half-linewidth"
+             + (f"; through the crossing at |eta| = {crossing:.3f}" if crossing else ""))
+    return table, law, None, crossing
+
+
+def _swept_channels(config: Dict[str, Any], drag_n_pump: int, drag_channels,
+                    coeffs_GHz, t_g: float, carrier_GHz: float) -> tuple:
+    """Split the DRAG channels by whether the PLAYED chirp sweeps their beat into the
+    skip window: ``(keep, [(channel, floor_GHz), ...] dropped, skip_GHz)``."""
+    from snail_solver.sweep_common import _drag_skip_GHz
+    skip = _drag_skip_GHz(config)
+    res = _resolve_drag_channels(None, drag_n_pump, drag_channels)
+    floors = _played_floors_GHz(res, coeffs_GHz, t_g, carrier_offset_GHz=carrier_GHz)
+    keep = [c for c, f in zip(res, floors) if float(f) >= skip]
+    dropped = [(c, float(f)) for c, f in zip(res, floors) if float(f) < skip]
+    return keep, dropped, skip
+
+
+def _cap_residual(residual_GHz: float, cap_linewidths: Optional[float],
+                  t_g: float) -> float:
+    """Clamp step 3's carrier correction to ``cap_linewidths / (2 t_g)``, if capped."""
+    if cap_linewidths is None:
+        return residual_GHz
+    cap = float(cap_linewidths) / (2.0 * float(t_g))                    # GHz
+    return float(np.clip(residual_GHz, -cap, cap))
+
+
+def _two_cycle(history: List[Dict[str, Any]], tol_GHz: float,
+               t_g0: float) -> Optional[Dict[str, Any]]:
+    """The 2-cycle the chirp<->length loop is in (pass k == pass k-2), or None.
+
+    Each pass is deterministic, so the member whose gate sat closer to its own
+    resonance (smaller raw step-3 residual) is the one to keep.
+    """
+    if len(history) < 3:
+        return None
+    here, other, h0 = history[-1], history[-2], history[-3]
+    if len(here["chirp_GHz"]) != len(h0["chirp_GHz"]):
+        return None
+    if not (np.max(np.abs(np.array(here["chirp_GHz"]) - np.array(h0["chirp_GHz"])),
+                   initial=0.0) < tol_GHz
+            and abs(here["t_g_ns"] - h0["t_g_ns"]) < 1e-3 * t_g0
+            and abs(here["wp_offset_GHz"] - h0["wp_offset_GHz"]) < 1e-6):
+        return None
+    keep = min((here, other), key=lambda h: abs(h["residual_raw_GHz"]))
+    return {"members": [{k: h[k] for k in ("t_g_ns", "wp_offset_GHz",
+                                             "residual_raw_GHz")}
+                        for h in (other, here)],
+            "kept_residual_raw_GHz": keep["residual_raw_GHz"],
+            "keep_last": keep is here}
+
+
+def _chirp_free_projection(law: Optional[Dict[str, Any]], target_eta: float,
+                           degree: int) -> Dict[str, Any]:
+    """Step 2 with nothing to chirp along: no coefficients, and the ridge's static
+    ``delta0`` (if any) as the carrier retune. The keys match a real projection."""
+    static = (float(law["delta0"]) if law is not None else 0.0) * 1e-3
+    return {"coeffs_GHz": [], "chirp_free": True, "mean_shift_GHz": static,
+            "rel_diff": 0.0, "extrapolation_ratio": 1.0,
+            "measured_eta_max": float(target_eta), "target_eta": float(target_eta),
+            "degree": int(degree), "stark_mean_GHz": 0.0, "static_GHz": static}
+
+
+def _drag_check(config: Dict[str, Any], target_eta: float, t_g: float, chirp, *,
+                proj: Dict[str, Any], table: Dict[str, Any],
+                law: Optional[Dict[str, Any]], chirp_degree: int,
+                drag_beat_GHz: float, drag_n_pump: int, drag_channels,
+                span_MHz: float, points: int, n_time: int,
+                spec_abs_GHz: Optional[float], solver: Dict[str, Any], jobs: int,
+                drag_shift_points: int, log: logging.Logger) -> Dict[str, Any]:
+    """Measure the DRAG-induced shift and compare it with the quadrature model
+    ("DRAG shifts the resonance only by adding drive"). Returns stage entries."""
+    out: Dict[str, Any] = {}
+    nodrag = (float(project_nodrag_mean(table, target_eta, chirp_degree, ridge_law=law))
+              if law is not None else 0.0)
+    predicted = float(proj["mean_shift_GHz"]) - nodrag
+    meas = calibrate_drag_offset(
+        config, t_g, target_eta, float(drag_beat_GHz), drag_n_pump=drag_n_pump,
+        drag_channels=drag_channels, chirp_coeffs_GHz=chirp, span_MHz=span_MHz,
+        points=points, time_points=n_time, spec_abs_GHz=spec_abs_GHz,
+        solver=solver, jobs=jobs, predicted_GHz=predicted)
+    out["drag_measured"] = meas
+    log.info(f"DRAG check: measured shift {meas['drag_shift_GHz'] * 1e3:+.4f} MHz "
+             f"vs quadrature-model prediction {predicted * 1e3:+.4f} MHz "
+             f"-> excess {meas['excess_GHz'] * 1e3:+.4f} MHz")
+    scale = max(abs(predicted), abs(meas["drag_shift_GHz"]))
+    if scale > 0 and abs(meas["excess_GHz"]) > 0.5 * scale:
+        log.info("  WARNING: the measured DRAG shift disagrees with the quadrature "
+                 "model by more than 50%. DRAG is moving this resonance by some route "
+                 "other than simply adding drive, so the chirp -- built from the "
+                 "DRAG-off Rabi ridge -- does not account for it. Run "
+                 "drag_shift_table; an |eta| exponent far from 4 identifies it.")
+    if drag_shift_points:
+        out["drag_shift_table"] = drag_shift_table(
+            config, target_eta, float(drag_beat_GHz), drag_n_pump=drag_n_pump,
+            drag_channels=drag_channels, amp_points=int(drag_shift_points),
+            chirp_coeffs_GHz=chirp, span_MHz=span_MHz, points=points,
+            time_points=n_time, spec_abs_GHz=spec_abs_GHz, solver=solver,
+            jobs=jobs, logger=log)
+    return out
+
+
+def _side_checks(config: Dict[str, Any], target_eta: float, t_g: float,
+                 amp_scale: float, wp_offset: float, length: Dict[str, Any], *,
+                 do_time_rabi: bool, spec_abs_GHz: Optional[float],
+                 drag_beat_GHz: Optional[float], drag_n_pump: int, drag_channels,
+                 solver: Dict[str, Any], log: logging.Logger) -> Dict[str, Any]:
+    """The never-fatal checks on the calibrated gate: a constant-drive time-Rabi, and
+    the chirp ablation (does the chirp's SHAPE help over a retuned carrier?)."""
+    out: Dict[str, Any] = {}
+    if do_time_rabi:
+        try:
+            tr = time_rabi(config, target_eta, wp_offset_GHz=wp_offset,
+                           spec_abs_GHz=spec_abs_GHz, solver=solver)
+            out["time_rabi"] = tr
+            if tr["fit"]["ok"]:
+                # a large disagreement means the ramp-shape conversion is not the
+                # whole story
+                rel = (abs(2.0 * tr["fit"]["T_swap_ns"] - length["t_g_ns"])
+                       / max(length["t_g_ns"], 1e-9))
+                log.info(f"  time-Rabi T_swap={tr['fit']['T_swap_ns']:.3f} ns "
+                         f"-> 2T={2 * tr['fit']['T_swap_ns']:.3f} ns vs shaped "
+                         f"t_g={length['t_g_ns']:.3f} ns ({100 * rel:.1f}% apart)")
+        except Exception as exc:                             # never fatal: a check
+            log.info(f"  time-Rabi skipped: {exc}")
+    # wp_offset already carries the chirp's mean, so zeroing the chirp isolates what
+    # tracking the shift buys.
+    try:
+        from snail_solver.device_utils import transfer_probability
+        flat = float(transfer_probability(
+            config, t_g, amp_scale, wp_offset, solver, spec_abs_GHz=spec_abs_GHz,
+            drag_beat_GHz=drag_beat_GHz, chirp_coeffs_GHz=[], drag_n_pump=drag_n_pump,
+            drag_channels=drag_channels))
+        T = float(length["transfer"])
+        out["chirp_ablation"] = {"transfer_with_chirp": T, "transfer_flat_carrier": flat,
+                                 "leakage_with_chirp": 1.0 - T,
+                                 "leakage_flat_carrier": 1.0 - flat}
+        log.info(f"chirp ablation: transfer {T:.6f} with the chirp vs {flat:.6f} with "
+                 f"a flat retuned carrier at the same t_g/amp_scale/wp_offset -- "
+                 f"leakage {1 - T:.2e} vs {1 - flat:.2e}")
+    except Exception as exc:                                  # never fatal: a check
+        # Name the TYPE, so a signature drift (TypeError) is not hidden.
+        log.info(f"  chirp ablation skipped: {type(exc).__name__}: {exc}")
+    return out
+
+
 def run_tune_up(config: Dict[str, Any], target_eta: float, *,
                 drag_beat_GHz: Optional[float] = None, drag_n_pump: int = 1,
                 drag_channels=None,
@@ -2067,6 +1760,7 @@ def run_tune_up(config: Dict[str, Any], target_eta: float, *,
     log.info(f"tune-up: target_eta={target_eta} -> t_g0={t_g0:.3f} ns "
              f"(amp_scale=1 there)")
 
+    # -- 1, 1b: the Rabi sweep (measured once) and the ridge the chirp follows ---
     common = dict(eta_lo=eta_lo, eta_hi=eta_hi, amp_points=amp_points,
                   wp_span_MHz=wp_span_MHz, wp_points=wp_points,
                   spec_abs_GHz=spec_abs_GHz, drag_n_pump=drag_n_pump,
@@ -2077,81 +1771,20 @@ def run_tune_up(config: Dict[str, Any], target_eta: float, *,
                   max_compound_growths=int(max_compound_growths),
                   max_wp_points=int(max_wp_points),
                   logger=log, **map_kw)
+    table, law, chirp_free_reason, stark_crossing_eta = _measure_ridge(
+        config, target_eta, t_g0, rabi_table=rabi_table, common=common,
+        contrast_min=contrast_min, leak_max=map_kw.get("leak_max"),
+        noise_MHz=ridge_noise_MHz, chirp_free_max_frac=chirp_free_max_frac, log=log)
+    chirp_free = chirp_free_reason is not None
 
-    # -- 1: the Rabi sweep, measured once ------------------------------------
-    log.info("step 1: Rabi (gate-shaped chevron per drive strength), DRAG OFF")
-    chirp_free = False
-    chirp_free_reason = None
-    stark_crossing_eta = None
-    try:
-        if rabi_table is not None:
-            log.info("step 1: REPLAYING a stored Rabi table (no chevrons solved)")
-            table = dict(rabi_table)
-        else:
-            table = rabi_shift_table(config, target_eta, **common)
-    except StarkCrossingInSweep as exc:
-        table = exc.table            # the ridge law follows a crossing; judged below
-        stark_crossing_eta = exc.crossing_eta
-    except RabiFitError as exc:
-        table = exc.table            # a railed ridge: law_from_table judges it below
-
-    # -- 1b: the chirp's law read off the ridge itself --------------------------
-    law = None
-    from snail_solver.ridge_chirp import law_from_table
-    _qkw = {"contrast_min": float(contrast_min)}
-    if map_kw.get("leak_max") is not None:
-        _qkw["leak_max"] = float(map_kw["leak_max"])
-    try:
-        law = law_from_table(table, config, target_eta,
-                             noise_MHz=ridge_noise_MHz, t_g_ns=t_g0, **_qkw)
-    except ValueError as exc:
-        chirp_free, chirp_free_reason = True, "no_usable_ridge"
-        log.warning(f"step 1b: no ridge law ({exc}); calibrating CHIRP-FREE "
-                    f"(an exclusion: nothing measured to chirp along)")
-    else:
-        if law["railed"]:
-            chirp_free, chirp_free_reason = True, "railed_ridge"
-            log.warning(f"step 1b: {law['n_railed']} ridge row(s) sit on their "
-                        f"scan edge -- not a measurement; calibrating CHIRP-FREE")
-        elif law["excursion_frac_linewidth"] <= float(chirp_free_max_frac):
-            chirp_free, chirp_free_reason = True, "no_measurable_shift"
-            log.info(f"step 1b: the ridge law swings "
-                     f"{law['excursion_MHz']:.3f} MHz at eta*, "
-                     f"{law['excursion_frac_linewidth']:.1%} of a half-linewidth: "
-                     f"nothing to chirp (an honest 1.00x)")
-        else:
-            chirp_free, chirp_free_reason = False, None
-            log.info(f"step 1b: RIDGE law over {law['n_used']} rows, misfit "
-                     f"{law['resid_MHz']:.4f} MHz (tolerance "
-                     f"{law['noise_MHz']:.4f}), swing {law['excursion_MHz']:.3f} "
-                     f"MHz at eta* = {law['excursion_frac_linewidth']:.0%} of a "
-                     f"half-linewidth"
-                     + (f"; through the crossing at |eta| = "
-                        f"{stark_crossing_eta:.3f}" if stark_crossing_eta
-                        else ""))
-
-    if law is not None and "delta_MHz" not in table:
-        # load_npz_rabi strips the old fit, so a replayed table has no ridge: put
-        # back the one the law was built from (gated + tracked rows, NaN elsewhere).
-        _te = np.asarray(table["eta"], dtype=float)
-        _rd = np.full(_te.shape, np.nan)
-        for _e, _r in zip(law.get("ridge_eta") or [], law.get("ridge_MHz") or []):
-            _j = int(np.argmin(np.abs(_te - float(_e))))
-            if np.isclose(_te[_j], float(_e), rtol=1e-6, atol=1e-9):
-                _rd[_j] = float(_r)
-        table["delta_MHz"] = _rd
+    _shape_kind, _shape_kw = shape_config(config)
+    drag_decoupled: List[float] = []      # min|Delta| at each fallback, if any
+    swept_dropped: List[Dict[str, Any]] = []
 
     def project(t_g: float) -> Dict[str, Any]:
-        """The chirp implied by the measured law at this gate length."""
+        """Step 2: the chirp the ridge implies at this gate length."""
         if chirp_free:
-            # No law, no chirp; delta0 is still the static carrier retune. The
-            # neutral keys let every downstream reader work unchanged.
-            static = (float(law["delta0"]) if law is not None else 0.0) * 1e-3
-            return {"coeffs_GHz": [], "chirp_free": True, "mean_shift_GHz": static,
-                    "rel_diff": 0.0, "extrapolation_ratio": 1.0,
-                    "measured_eta_max": float(target_eta),
-                    "target_eta": float(target_eta), "degree": int(chirp_degree),
-                    "stark_mean_GHz": 0.0, "static_GHz": static}
+            return _chirp_free_projection(law, target_eta, chirp_degree)
         kw = dict(carrier_extra_GHz=last_residual_GHz,
                   degree=chirp_degree, drag_beat_GHz=drag_beat_GHz,
                   drag_n_pump=drag_n_pump, drag_channels=drag_channels, t_g=t_g,
@@ -2166,23 +1799,19 @@ def run_tune_up(config: Dict[str, Any], target_eta: float, *,
             # Fall back to the first Picard iterate (decoupled DRAG), only on this
             # failure, so every column that CAN be solved coupled still is.
             drag_decoupled.append(float(exc.min_abs_detuning_GHz))
-            log.info(
-                f"step 2: the chirp<->DRAG fixed point diverged "
-                f"(min|Delta| = {exc.min_abs_detuning_GHz * 1e3:.3f} MHz). Falling "
-                f"back to DECOUPLED DRAG at this column -- the chirp is the "
-                f"bare-envelope one and the quadrature is applied on top of it. "
-                f"neglected_shift_frac reports the term that is then dropped.")
-            out = chirp_from_measured_shift(
-                table, target_eta, couple_drag=False, **kw)
+            log.info(f"step 2: the chirp<->DRAG fixed point diverged "
+                     f"(min|Delta| = {exc.min_abs_detuning_GHz * 1e3:.3f} MHz). "
+                     f"Falling back to DECOUPLED DRAG at this column -- the chirp is "
+                     f"the bare-envelope one and the quadrature is applied on top; "
+                     f"neglected_shift_frac reports the term that is then dropped.")
+            out = chirp_from_measured_shift(table, target_eta, couple_drag=False, **kw)
             out["drag_decoupled_fallback"] = True
             return out
 
     def shaped_residual(t_g: float, chirp, wp_offset: float) -> float:
-        """Residual offset of the ASSEMBLED gate: shaped pulse, chirp and DRAG on.
-
-        The one place the real pulse can disagree with the measured ridge. The
-        span is sized in linewidths, like the Rabi rows.
-        """
+        """Step 3: residual offset of the ASSEMBLED gate (shaped pulse, chirp and
+        DRAG on) -- the one place the real pulse can disagree with the ridge. The
+        span is sized in linewidths, like the Rabi rows."""
         from snail_solver import find_stark_resonance as FSR
         span = (float(wp_span_MHz) if wp_span_MHz is not None
                 else 2.0 * float(span_linewidths) * 1e3 / (2.0 * float(t_g)))
@@ -2196,62 +1825,52 @@ def run_tune_up(config: Dict[str, Any], target_eta: float, *,
                         drag_n_pump=drag_n_pump, drag_channels=drag_channels)
         return float(chev["resonance_offset_GHz"]) - float(wp_offset)
 
-    stages: Dict[str, Any] = {"rabi": table}
-    if law is not None:
-        stages["ridge_law"] = law
-    swept_dropped: List[Dict[str, Any]] = []
-    history = []
-    t_g = t_g0
-    drag_decoupled: List[float] = []      # min|Delta| at each fallback, if any
-    chirp, wp_offset, length = None, 0.0, None
-    last_residual_GHz = 0.0        # step 3's carrier correction, fed to the next pass
-    two_cycle = None               # set when the loop alternates between two states
+    def drop_swept(coeffs, t_g: float, carrier_GHz: float, it: int,
+                   step: str) -> bool:
+        """Drop the DRAG channels whose beat the PLAYED chirp sweeps into the skip
+        window (the quadrature would diverge there). True if any were dropped."""
+        nonlocal drag_channels
+        keep, dropped, skip = _swept_channels(config, drag_n_pump, drag_channels,
+                                              coeffs, t_g, carrier_GHz)
+        for c, f in dropped:
+            swept_dropped.append({"beat_GHz": float(c.beat_GHz),
+                                  "n_pump": int(c.n_pump),
+                                  "min_abs_detuning_GHz": f, "pass": int(it),
+                                  **({"after": step} if step == "step 3" else {})})
+            log.warning(f"{step}: the chirp sweeps the DRAG beat "
+                        f"{c.beat_GHz * 1e3:+.1f} MHz (k={c.n_pump}) to "
+                        f"{f * 1e3:.3f} MHz, inside the {skip * 1e3:g} MHz skip "
+                        f"window: DROPPING that channel")
+        if dropped:
+            drag_channels = list(keep)
+        return bool(dropped)
+
     # With DRAG off (or decoupled) the chirp is length-independent: one pass. The
     # d-th nested correction scales as 1/t_g^d, so K channels get more passes.
-    _shape_kind, _shape_kw = shape_config(config)
-    _drag_on = drag_beat_GHz is not None or bool(drag_channels)
-    _n_ch = len(_resolve_drag_channels(drag_beat_GHz, drag_n_pump, drag_channels))
-    n_outer = (max(int(max_drag_iters), 2 * _n_ch)
-               if (_drag_on and couple_drag) else 1)
+    def drag_on() -> bool:
+        return drag_beat_GHz is not None or bool(drag_channels)
 
+    n_ch = len(_resolve_drag_channels(drag_beat_GHz, drag_n_pump, drag_channels))
+    n_outer = max(int(max_drag_iters), 2 * n_ch) if (drag_on() and couple_drag) else 1
+
+    history: List[Dict[str, Any]] = []
+    t_g = t_g0
+    chirp, length = None, None
+    last_residual_GHz = 0.0        # step 3's carrier correction, fed to the next pass
+    two_cycle = None
     for it in range(n_outer):
         prev_chirp = None if chirp is None else np.array(chirp)
         prev_t_g = t_g
 
-        # -- 2: the chirp implied by the law at the current length ------------
+        # -- 2: the chirp at the current length. A chirp can sweep a DRAG beat into
+        # the skip window mid-pulse even when the unchirped beat is clear. Judged on
+        # the beat the GATE plays (the emitted, zero-mean chirp around the carrier,
+        # as build_coupler checks it), then re-projected without those channels.
         proj = project(t_g)
-        # A chirp can sweep a DRAG beat into the skip window mid-pulse even when the
-        # unchirped beat is clear; the quadrature then diverges. Drop exactly that
-        # channel (the skip window's own rule, applied to the CHIRPED beat) and
-        # re-project, rather than lose the column when the gate is built.
-        # Judged on the beat the GATE plays (`_played_floors_GHz`: the emitted,
-        # zero-mean chirp on the nominal beat, as `build_coupler` checks it), not the
-        # projection's own floors: those carry the pulse-mean shift, which the gate
-        # moves into the carrier instead, so at +5 MHz they read 9.9 MHz where the
-        # gate swept the beat to 0.01 MHz -- even on the decoupled fallback.
-        while drop_swept_channels and drag_channels and len(proj["coeffs_GHz"]):
-            from snail_solver.sweep_common import _drag_skip_GHz
-            _skip = _drag_skip_GHz(config)
-            _res = _resolve_drag_channels(None, drag_n_pump, drag_channels)
-            _fl = _played_floors_GHz(_res, proj["coeffs_GHz"], t_g,
-                                     carrier_offset_GHz=(float(proj["mean_shift_GHz"])
-                                                         + last_residual_GHz))
-            _keep = [c for c, f in zip(_res, _fl) if float(f) >= _skip]
-            if len(_keep) == len(_res):
-                break
-            for c, f in zip(_res, _fl):
-                if float(f) < _skip:
-                    swept_dropped.append({"beat_GHz": float(c.beat_GHz),
-                                          "n_pump": int(c.n_pump),
-                                          "min_abs_detuning_GHz": float(f),
-                                          "pass": int(it)})
-                    log.warning(f"step 2: the chirp sweeps the DRAG beat "
-                                f"{c.beat_GHz * 1e3:+.1f} MHz (k={c.n_pump}) to "
-                                f"{float(f) * 1e3:.3f} MHz, inside the "
-                                f"{_skip * 1e3:g} MHz skip window: DROPPING that "
-                                f"channel and re-projecting")
-            drag_channels = list(_keep)
-            _drag_on = drag_beat_GHz is not None or bool(drag_channels)
+        while (drop_swept_channels and drag_channels and len(proj["coeffs_GHz"])
+               and drop_swept(proj["coeffs_GHz"], t_g,
+                              float(proj["mean_shift_GHz"]) + last_residual_GHz,
+                              it, "step 2")):
             proj = project(t_g)
         chirp = [float(c) for c in proj["coeffs_GHz"]]
         wp_offset = float(proj["mean_shift_GHz"])
@@ -2267,63 +1886,34 @@ def run_tune_up(config: Dict[str, Any], target_eta: float, *,
         if xr > 1.15:
             log.info(f"  WARNING: target_eta={target_eta:.2f} is {xr:.2f}x the "
                      f"largest |eta|={proj['measured_eta_max']:.2f} the Rabi sweep "
-                     f"measured -- the chirp near the pulse peak is HELD at the "
-                     f"last measured row, in the same "
-                     f"majority-nonlinear regime where the diagnostic chevron "
-                     f"itself stops being trustworthy. Treat it as a candidate, "
-                     f"not a calibration, until checked against the gate's own "
-                     f"performance (chirp_ablation below, or calibration_map).")
+                     f"measured -- the chirp near the pulse peak is HELD at the last "
+                     f"measured row. Treat it as a candidate until checked against "
+                     f"the gate's own performance (chirp_ablation below).")
 
-        # -- 3: what the assembled gate still wants ---------------------------
-        residual_GHz = shaped_residual(t_g, chirp, wp_offset)
-        # A constant offset moves the WHOLE chirp. When the assembled gate's best
-        # transfer sits far from where the ridge put it (a weak peak near a crossing:
-        # +8..+15 MHz at -50..-35 MHz), following it drags the low-|eta| part of
-        # the chirp off a ridge that was measured. Cap it at a fraction of the
-        # linewidth 1/(2 t_g), so the chirp stays on the measured ridge.
-        residual_raw_GHz = residual_GHz
-        if residual_cap_linewidths is not None:
-            _cap = float(residual_cap_linewidths) / (2.0 * float(t_g))   # GHz
-            if abs(residual_GHz) > _cap:
-                residual_GHz = float(np.sign(residual_GHz)) * _cap
-                log.warning(f"step 3: shaped-chevron residual "
-                            f"{residual_raw_GHz * 1e3:+.3f} MHz exceeds the cap "
-                            f"{residual_cap_linewidths:g} linewidth(s) = "
-                            f"{_cap * 1e3:.3f} MHz; CLAMPED to "
-                            f"{residual_GHz * 1e3:+.3f} MHz so the chirp stays on "
-                            f"the measured ridge")
+        # -- 3: what the assembled gate still wants. A constant offset moves the
+        # WHOLE chirp, so a weak peak far from the ridge (near a crossing) would drag
+        # its low-|eta| part off the measurement: cap it at a fraction of 1/(2 t_g).
+        residual_raw_GHz = shaped_residual(t_g, chirp, wp_offset)
+        residual_GHz = _cap_residual(residual_raw_GHz, residual_cap_linewidths, t_g)
+        if residual_GHz != residual_raw_GHz:
+            log.warning(f"step 3: shaped-chevron residual {residual_raw_GHz * 1e3:+.3f}"
+                        f" MHz exceeds the {residual_cap_linewidths:g}-linewidth cap; "
+                        f"CLAMPED to {residual_GHz * 1e3:+.3f} MHz so the chirp stays "
+                        f"on the measured ridge")
         wp_offset += residual_GHz
         last_residual_GHz = residual_GHz
         log.info(f"step 3: shaped-chevron residual {residual_GHz * 1e3:+.3f} MHz "
                  f"-> wp_offset={wp_offset * 1e3:+.3f} MHz")
-        if drop_swept_channels and drag_channels and len(chirp):
-            from snail_solver.sweep_common import _drag_skip_GHz
-            _skip = _drag_skip_GHz(config)
-            _res = _resolve_drag_channels(None, drag_n_pump, drag_channels)
-            _fl = _played_floors_GHz(_res, chirp, t_g, carrier_offset_GHz=wp_offset)
-            _keep = [c for c, fl in zip(_res, _fl) if float(fl) >= _skip]
-            if len(_keep) < len(_res):
-                for c, fl in zip(_res, _fl):
-                    if float(fl) < _skip:
-                        swept_dropped.append({"beat_GHz": float(c.beat_GHz),
-                                              "n_pump": int(c.n_pump),
-                                              "min_abs_detuning_GHz": float(fl),
-                                              "pass": int(it), "after": "step 3"})
-                        log.warning(f"step 3: the corrected carrier sweeps the DRAG "
-                                    f"beat {c.beat_GHz * 1e3:+.1f} MHz (k={c.n_pump}) "
-                                    f"to {float(fl) * 1e3:.3f} MHz: DROPPING that "
-                                    f"channel and re-measuring the residual")
-                drag_channels = list(_keep)
-                _drag_on = drag_beat_GHz is not None or bool(drag_channels)
-                wp_offset -= residual_GHz
-                residual_GHz = shaped_residual(t_g, chirp, wp_offset)
-                if residual_cap_linewidths is not None:
-                    _cap = float(residual_cap_linewidths) / (2.0 * float(t_g))
-                    residual_GHz = float(np.clip(residual_GHz, -_cap, _cap))
-                wp_offset += residual_GHz
-                last_residual_GHz = residual_GHz
-                log.info(f"step 3: residual without them {residual_GHz * 1e3:+.3f} "
-                         f"MHz -> wp_offset={wp_offset * 1e3:+.3f} MHz")
+        if (drop_swept_channels and drag_channels and len(chirp)
+                and drop_swept(chirp, t_g, wp_offset, it, "step 3")):
+            # the corrected carrier moved a beat into the window: re-measure without it
+            wp_offset -= residual_GHz
+            residual_GHz = _cap_residual(shaped_residual(t_g, chirp, wp_offset),
+                                         residual_cap_linewidths, t_g)
+            wp_offset += residual_GHz
+            last_residual_GHz = residual_GHz
+            log.info(f"step 3: residual without them {residual_GHz * 1e3:+.3f} "
+                     f"MHz -> wp_offset={wp_offset * 1e3:+.3f} MHz")
 
         # -- 4: the length, everything else frozen ----------------------------
         log.info("step 4: length scan at fixed |eta| (the only free parameter)")
@@ -2340,12 +1930,9 @@ def run_tune_up(config: Dict[str, Any], target_eta: float, *,
             log.warning(
                 f"  the length optimum railed against the {edge} edge of the scan "
                 f"window [{tg_lo:g}, {tg_hi:g}] x t_g0 = [{tg_lo * t_g0:.1f}, "
-                f"{tg_hi * t_g0:.1f}] ns. A maximum on the grid EDGE is not a "
-                f"maximum: the true full swap lies outside it, so this t_g_ns is a "
-                f"bound, not a calibration. t_g0 = 2A/eta* assumes the leading-order "
-                f"rate 6 g3 la lb |eta|; a device whose dressed rate differs needs a "
-                f"wider window -- rerun with --tg-{'lo' if edge == 'lower' else 'hi'} "
-                f"past {tg_lo if edge == 'lower' else tg_hi:g}.")
+                f"{tg_hi * t_g0:.1f}] ns: this t_g_ns is a bound, not a calibration. "
+                f"Rerun with --tg-{'lo' if edge == 'lower' else 'hi'} past "
+                f"{tg_lo if edge == 'lower' else tg_hi:g}.")
 
         # A chirp-free column has no coefficients (np.max([]) raises): dc is 0.
         if prev_chirp is None:
@@ -2360,37 +1947,24 @@ def run_tune_up(config: Dict[str, Any], target_eta: float, *,
                         "residual_GHz": residual_GHz,
                         "residual_raw_GHz": residual_raw_GHz,
                         "chirp_GHz": list(chirp)})
-        if not _drag_on or not couple_drag:
+        if not drag_on() or not couple_drag:
             break
         log.info(f"  pass {it + 1}: max|dc|={dc:.2e} GHz, |d t_g|={dt:.4f} ns")
         if dc < chirp_tol_GHz and dt < 1e-3 * t_g0:
             break
-        # A 2-cycle (the capped residual flipping sign each pass) never converges,
-        # but each pass is deterministic: stop on the member whose gate sat closer
-        # to its own resonance (smaller raw step-3 residual). The other member is
+        # A 2-cycle (the capped residual flipping sign each pass) never converges:
+        # stop on the member with the smaller raw residual. The other member is
         # reproduced exactly by one more pass.
         if two_cycle is not None:
             break
-        if len(history) >= 3 and len(chirp) == len(history[-3]["chirp_GHz"]):
-            h0 = history[-3]
-            if (np.max(np.abs(np.array(chirp) - np.array(h0["chirp_GHz"])),
-                       initial=0.0) < chirp_tol_GHz
-                    and abs(t_g - h0["t_g_ns"]) < 1e-3 * t_g0
-                    and abs(wp_offset - h0["wp_offset_GHz"]) < 1e-6):
-                here, other = history[-1], history[-2]
-                keep = min((here, other), key=lambda h: abs(h["residual_raw_GHz"]))
-                two_cycle = {"members": [{k: h[k] for k in ("t_g_ns", "wp_offset_GHz",
-                                                             "residual_raw_GHz")}
-                                         for h in (other, here)],
-                             "kept_residual_raw_GHz": keep["residual_raw_GHz"]}
-                log.warning(f"  the chirp<->length loop is a 2-cycle (raw residual "
-                            f"{other['residual_raw_GHz'] * 1e3:+.3f} / "
-                            f"{here['residual_raw_GHz'] * 1e3:+.3f} MHz); keeping the "
-                            f"member with the smaller one")
-                if keep is here:
-                    break
-                if it + 1 >= n_outer:
-                    break      # cannot reach the other member: keep this one
+        two_cycle = _two_cycle(history, chirp_tol_GHz, t_g0)
+        if two_cycle is not None:
+            log.warning(f"  the chirp<->length loop is a 2-cycle (raw residual "
+                        f"{two_cycle['members'][0]['residual_raw_GHz'] * 1e3:+.3f} / "
+                        f"{two_cycle['members'][1]['residual_raw_GHz'] * 1e3:+.3f} "
+                        f"MHz); keeping the member with the smaller one")
+            if two_cycle.pop("keep_last") or it + 1 >= n_outer:
+                break
     else:
         raise RuntimeError(
             f"the chirp<->length loop did not converge in {n_outer} passes (last "
@@ -2399,89 +1973,33 @@ def run_tune_up(config: Dict[str, Any], target_eta: float, *,
             f"scales as 1/t_g, so the two are genuinely coupled; returning the last "
             f"iterate would be a guess. Inspect the beat and the drive.")
 
-    stages["chirp"] = proj
-    stages["length"] = length
-    stages["residual_GHz"] = residual_GHz
-    drag_info = ({"history": history, "iters": len(history)}
-                 if _drag_on else None)
+    stages: Dict[str, Any] = {"rabi": table}
+    if law is not None:
+        stages["ridge_law"] = law
+    stages.update(chirp=proj, length=length, residual_GHz=residual_GHz)
+    drag_info = {"history": history, "iters": len(history)} if drag_on() else None
     if drag_info and two_cycle is not None:
         drag_info["two_cycle"] = two_cycle
-
-    # Direct test of "DRAG shifts the resonance only by adding drive".
-    if _drag_on and drag_beat_GHz is not None:
-        predicted = (float(proj["mean_shift_GHz"])
-                     - float(project_nodrag_mean(table, target_eta, chirp_degree)))
-        meas = calibrate_drag_offset(
-            config, t_g, target_eta, float(drag_beat_GHz), drag_n_pump=drag_n_pump,
-            drag_channels=drag_channels,
-            chirp_coeffs_GHz=chirp, span_MHz=(wp_span_MHz or 40.0),
-            points=int(wp_points), time_points=int(n_time),
-            spec_abs_GHz=spec_abs_GHz, solver=solver, jobs=jobs,
-            predicted_GHz=predicted)
-        stages["drag_measured"] = meas
-        log.info(f"DRAG check: measured shift {meas['drag_shift_GHz'] * 1e3:+.4f} MHz "
-                 f"vs quadrature-model prediction {predicted * 1e3:+.4f} MHz "
-                 f"-> excess {meas['excess_GHz'] * 1e3:+.4f} MHz")
-        scale = max(abs(predicted), abs(meas["drag_shift_GHz"]))
-        if scale > 0 and abs(meas["excess_GHz"]) > 0.5 * scale:
-            log.info("  WARNING: the measured DRAG shift disagrees with the "
-                     "quadrature model by more than 50%. DRAG is moving this "
-                     "resonance by some route other than simply adding drive, so the "
-                     "chirp -- which is built from the DRAG-off Rabi ridge -- "
-                     "does not account for it. Run drag_shift_table to get the "
-                     "scaling with |eta|; an exponent far from 4 identifies it.")
-        if drag_shift_points:
-            stages["drag_shift_table"] = drag_shift_table(
-                config, target_eta, float(drag_beat_GHz), drag_n_pump=drag_n_pump,
-                drag_channels=drag_channels,
-                amp_points=int(drag_shift_points), chirp_coeffs_GHz=chirp,
-                span_MHz=(wp_span_MHz or 40.0), points=int(wp_points),
-                time_points=int(n_time), spec_abs_GHz=spec_abs_GHz, solver=solver,
-                jobs=jobs, logger=log)
+    if drag_on() and drag_beat_GHz is not None:
+        stages.update(_drag_check(
+            config, target_eta, t_g, chirp, proj=proj, table=table, law=law,
+            chirp_degree=chirp_degree, drag_beat_GHz=drag_beat_GHz,
+            drag_n_pump=drag_n_pump, drag_channels=drag_channels,
+            span_MHz=(wp_span_MHz or 40.0), points=int(wp_points),
+            n_time=int(n_time), spec_abs_GHz=spec_abs_GHz, solver=solver, jobs=jobs,
+            drag_shift_points=drag_shift_points, log=log))
     if drag_info:
         stages["drag_loop"] = drag_info
     if swept_dropped:
         stages["drag_swept_dropped"] = swept_dropped
 
-    if do_time_rabi:
-        try:
-            tr = time_rabi(config, target_eta, wp_offset_GHz=wp_offset,
-                           spec_abs_GHz=spec_abs_GHz, solver=solver)
-            stages["time_rabi"] = tr
-            if tr["fit"]["ok"]:
-                # constant-drive swap time vs the shaped gate; a large disagreement
-                # means the ramp-shape conversion is not the whole story
-                rel = abs(2.0 * tr["fit"]["T_swap_ns"] - length["t_g_ns"]) / \
-                    max(length["t_g_ns"], 1e-9)
-                log.info(f"  time-Rabi T_swap={tr['fit']['T_swap_ns']:.3f} ns "
-                         f"-> 2T={2 * tr['fit']['T_swap_ns']:.3f} ns vs shaped "
-                         f"t_g={length['t_g_ns']:.3f} ns ({100 * rel:.1f}% apart)")
-        except Exception as exc:                             # never fatal: it is a check
-            log.info(f"  time-Rabi skipped: {exc}")
-
     t_g = float(length["t_g_ns"])
     amp_scale = fixed_eta_amp_scale(config, t_g, target_eta)
-
-    # -- does the chirp's SHAPE help over a retuned carrier? wp_offset already carries
-    # the chirp's mean, so zeroing the chirp isolates what tracking the shift buys.
-    try:
-        from snail_solver.device_utils import transfer_probability
-        flat_transfer = transfer_probability(
-            config, t_g, amp_scale, wp_offset, solver, spec_abs_GHz=spec_abs_GHz,
-            drag_beat_GHz=drag_beat_GHz, chirp_coeffs_GHz=[], drag_n_pump=drag_n_pump,
-            drag_channels=drag_channels)
-        stages["chirp_ablation"] = {
-            "transfer_with_chirp": float(length["transfer"]),
-            "transfer_flat_carrier": float(flat_transfer),
-            "leakage_with_chirp": 1.0 - float(length["transfer"]),
-            "leakage_flat_carrier": 1.0 - float(flat_transfer)}
-        log.info(f"chirp ablation: transfer {length['transfer']:.6f} with the chirp "
-                 f"vs {flat_transfer:.6f} with a flat retuned carrier at the same "
-                 f"t_g/amp_scale/wp_offset -- leakage {1 - length['transfer']:.2e} "
-                 f"vs {1 - flat_transfer:.2e}")
-    except Exception as exc:                                  # never fatal: it is a check
-        # Name the TYPE, so a signature drift (TypeError) is not hidden.
-        log.info(f"  chirp ablation skipped: {type(exc).__name__}: {exc}")
+    stages.update(_side_checks(
+        config, target_eta, t_g, amp_scale, wp_offset, length,
+        do_time_rabi=do_time_rabi, spec_abs_GHz=spec_abs_GHz,
+        drag_beat_GHz=drag_beat_GHz, drag_n_pump=drag_n_pump,
+        drag_channels=drag_channels, solver=solver, log=log))
 
     pair = list(np.asarray(config["qubit_freqs_GHz"], dtype=float))
     record = {
@@ -2496,8 +2014,7 @@ def run_tune_up(config: Dict[str, Any], target_eta: float, *,
         "target_eta": float(target_eta),
         "metric": "transfer", "score": float(length["transfer"]),
         "source": "tune_up",
-        # chirp_free distinguishes a fallback from a chirp that fitted to zero;
-        # the reason decides real 1.00x vs exclusion (see the docstring).
+        # the reason decides real 1.00x vs exclusion (see the docstring)
         "chirp_free": bool(chirp_free),
         "chirp_free_reason": chirp_free_reason,
         "stark_crossing_eta": stark_crossing_eta,
@@ -2519,7 +2036,7 @@ def run_tune_up(config: Dict[str, Any], target_eta: float, *,
                 config, record, amp_points=int(post_chirp_points),
                 rabi_table=table, ridge_law=law, chirp_degree=chirp_degree,
                 jobs=jobs, solver=solver, logger=log)
-        except Exception as exc:                              # never fatal: it is a check
+        except Exception as exc:                              # never fatal: a check
             log.info(f"  post-chirp validation skipped: {exc}")
 
     log.info(f"done: t_g={t_g:.3f} ns  amp_scale={record['amp_scale']:.5f}  "
@@ -2580,6 +2097,8 @@ def main() -> None:
 
     from snail_solver.h5_io import (attach_figures, is_hdf5, load_doc, save_doc,
                                     split_address)
+    from snail_solver.tune_up_plots import (plot_chirp_ridge, plot_post_chirp_table,
+                                            plot_rabi_table)
 
     ap = argparse.ArgumentParser(
         prog="python -m snail_solver.tune_up", description=__doc__,

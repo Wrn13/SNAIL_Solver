@@ -45,7 +45,7 @@ def test_unchirped_and_static_channels():
 @pytest.mark.skipif(not os.path.exists(REPLAYED), reason="stored Rabi table absent")
 def test_replayed_table_plots(tmp_path):
     from snail_solver.ridge_refit import load_npz_rabi
-    from snail_solver.tune_up import plot_rabi_table
+    from snail_solver.tune_up_plots import plot_rabi_table
     table = load_npz_rabi(REPLAYED)
     assert "delta_MHz" not in table                # stripped on load
     out = plot_rabi_table(table, str(tmp_path / "chev.png"))

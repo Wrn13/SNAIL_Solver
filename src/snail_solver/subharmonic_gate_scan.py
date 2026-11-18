@@ -272,7 +272,7 @@ def _settings_for(col: Dict[str, Any], settings: Dict[str, Any],
     """`settings` with ``target_eta`` pinned to this column's point on the eta axis.
 
     With ``ridge_grid`` (and no explicit span) also sizes the SHARED offset grid a
-    chirp ridge needs: :func:`tune_up.plot_chirp_ridge` does not interpolate, so every
+    chirp ridge needs: :func:`tune_up_plots.plot_chirp_ridge` does not interpolate, so every
     Rabi row must sit on one offset axis, fixed at measurement time and dependent on
     `target_eta` -- hence per column.
     """
@@ -1034,7 +1034,7 @@ def render_column_figures(run_doc: Dict[str, Any], tag: str, figdir: str, *,
         return figs
     os.makedirs(figdir, exist_ok=True)
     title = column_figure_title(run_doc, tag)
-    from snail_solver.tune_up import plot_chirp_ridge, plot_rabi_table
+    from snail_solver.tune_up_plots import plot_chirp_ridge, plot_rabi_table
     try:
         figs["rabi"] = plot_rabi_table(
             table, os.path.join(figdir, f"{tag}_chevrons.png"), title=title)

@@ -295,6 +295,7 @@ def run_eta_sweep(config: Dict[str, Any], target_etas: Sequence[float], *,
         with ``ok`` and either the scores or an ``error``), and ``summary``.
     """
     from snail_solver import tune_up as TU
+    from snail_solver import tune_up_plots as TP
 
     log = logger or logging.getLogger("tune_up_sweep")
     solver = solver or {"atol": 1e-10, "rtol": 1e-8, "nsteps": 500000}
@@ -352,7 +353,7 @@ def run_eta_sweep(config: Dict[str, Any], target_etas: Sequence[float], *,
             if plot_each and outdir:
                 fig = os.path.join(outdir, "figs", tag, "rabi_chevrons_FAILED.png")
                 try:
-                    TU.plot_rabi_table(exc.table, fig)
+                    TP.plot_rabi_table(exc.table, fig)
                     row["figs"] = {"rabi": fig}
                     embed_figures(p, {"rabi": fig})
                 except Exception as pexc:                # a figure is never fatal
@@ -389,13 +390,13 @@ def run_eta_sweep(config: Dict[str, Any], target_etas: Sequence[float], *,
             figs = {}
             fdir = os.path.join(outdir, "figs", tag)
             for name, fn in (
-                    ("rabi", lambda: TU.plot_rabi_table(
+                    ("rabi", lambda: TP.plot_rabi_table(
                         stages["rabi"], os.path.join(fdir, "rabi_chevrons.png"))),
                     # named as tune_up names it (figure_names() reads the same)
-                    ("chirp_ridge", lambda: TU.plot_chirp_ridge(
+                    ("chirp_ridge", lambda: TP.plot_chirp_ridge(
                         stages["rabi"], stages["chirp"], rec["wp_offset_GHz"],
                         rec["t_g_ns"], os.path.join(fdir, "chirp_ridge.png"))),
-                    ("post_chirp", lambda: TU.plot_post_chirp_table(
+                    ("post_chirp", lambda: TP.plot_post_chirp_table(
                         stages["post_chirp"],
                         out=os.path.join(fdir, "post_chirp_chevrons.png"),
                         rabi_table=stages["rabi"]) if stages.get("post_chirp")
@@ -492,8 +493,8 @@ def run_eta_sweep(config: Dict[str, Any], target_etas: Sequence[float], *,
 # ===========================================================================
 # The figure
 # ===========================================================================
-_C_CHIRP = "#2a78d6"          # matches tune_up._C_LORENTZ
-_C_FLAT = "#eb6834"           # matches tune_up._C_VERTEX
+_C_CHIRP = "#2a78d6"          # matches tune_up_plots._C_LORENTZ
+_C_FLAT = "#eb6834"           # matches tune_up_plots._C_VERTEX
 _C_INK = "#52514e"
 _C_LEAK = "#1baf7a"
 

@@ -1,6 +1,6 @@
 """Re-render one column's chirp-ridge figure with presentation labels. No solves.
 
-Draws through ``tune_up.plot_chirp_ridge`` unchanged (the running pipeline imports
+Draws through ``tune_up_plots.plot_chirp_ridge`` unchanged (the running pipeline imports
 it), then relabels the captured figure: bare axis labels, a symbolic title, and a
 legend without entries that drew nothing.
 
@@ -12,9 +12,10 @@ import os
 
 import numpy as np
 
-from snail_solver import tune_up
+from snail_solver import tune_up_plots
 from snail_solver.h5_io import load_doc
-from snail_solver.tune_up import plot_chirp_ridge, shape_config
+from snail_solver.tune_up import shape_config
+from snail_solver.tune_up_plots import plot_chirp_ridge
 
 
 def _title(col):
@@ -67,7 +68,7 @@ def main():
                                     "column_figs", f"{args.tag}_ridge_polished")
 
     captured = {}
-    tune_up._savefig = lambda fig, out: captured.setdefault("fig", fig) and out
+    tune_up_plots._savefig = lambda fig, out: captured.setdefault("fig", fig) and out
     plot_chirp_ridge(st["rabi"], st["chirp"], float(op.get("wp_offset_GHz") or 0.0),
                      float(op["t_g_ns"]), "unused.png", shape=shape, shape_kw=shape_kw,
                      ridge_law=st.get("ridge_law"))

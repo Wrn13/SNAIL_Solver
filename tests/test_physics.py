@@ -2090,8 +2090,8 @@ class TestTuneUpRecursiveDrag(unittest.TestCase):
         import inspect
         from snail_solver import tune_up
         src = inspect.getsource(tune_up.run_tune_up)
-        self.assertIn("2 * _n_ch", src)
-        self.assertIn("_drag_on = drag_beat_GHz is not None or bool(drag_channels)", src)
+        self.assertIn("2 * n_ch", src)
+        self.assertIn("return drag_beat_GHz is not None or bool(drag_channels)", src)
 
 
 class TestTheChirpFitSeesTheRealPulseShape(unittest.TestCase):
@@ -2433,7 +2433,8 @@ class TestRabiPlot(unittest.TestCase):
     def test_renders_without_a_fit(self):
         import tempfile
 
-        from snail_solver.tune_up import fit_chevron_center, plot_rabi_table
+        from snail_solver.tune_up import fit_chevron_center
+        from snail_solver.tune_up_plots import plot_rabi_table
         off, m = TestChevronCentreFit._chevron(-0.4)
         t = np.linspace(0.0, 300.0, 41)
         P = np.tile(m[:, None], (1, t.size))
@@ -2446,7 +2447,7 @@ class TestRabiPlot(unittest.TestCase):
             self.assertTrue(os.path.getsize(out) > 5000)
 
     def test_empty_table_raises_rather_than_writing_a_blank(self):
-        from snail_solver.tune_up import plot_rabi_table
+        from snail_solver.tune_up_plots import plot_rabi_table
         with self.assertRaises(ValueError):
             plot_rabi_table({"eta": np.array([]), "delta_MHz": np.array([]),
                              "target_eta": 0.9, "chevrons": []}, "unused.png")
@@ -2848,7 +2849,7 @@ class TestPlotPostChirpSmoke(unittest.TestCase):
         return {"eta": eta, "offsets_GHz": off, "chirped": chirped}, chirped
 
     def test_renders_without_flat_comparison(self):
-        from snail_solver.tune_up import plot_post_chirp_table
+        from snail_solver.tune_up_plots import plot_post_chirp_table
         row, chirped = self._row(1.0)
         post = {"eta": np.array([1.0]), "rows": [row],
                "transfer_chirped": np.array([chirped["transfer_at_wp_offset"]]),
@@ -2862,7 +2863,7 @@ class TestPlotPostChirpSmoke(unittest.TestCase):
             self.assertTrue(os.path.getsize(out) > 5000)
 
     def test_renders_with_flat_comparison_and_rabi_table_overlay(self):
-        from snail_solver.tune_up import plot_post_chirp_table
+        from snail_solver.tune_up_plots import plot_post_chirp_table
         row, chirped = self._row(1.0)
         flat = dict(chirped)
         flat["transfer_at_wp_offset"] = 0.5
@@ -2881,7 +2882,7 @@ class TestPlotPostChirpSmoke(unittest.TestCase):
             self.assertTrue(os.path.getsize(out) > 5000)
 
     def test_empty_rows_raises(self):
-        from snail_solver.tune_up import plot_post_chirp_table
+        from snail_solver.tune_up_plots import plot_post_chirp_table
         with self.assertRaises(ValueError):
             plot_post_chirp_table({"eta": np.array([]), "rows": [],
                                   "record": {"wp_offset_GHz": 0.0, "target_eta": 1.0},
@@ -3005,7 +3006,7 @@ class TestTuneUpRidgeSpanWiring(unittest.TestCase):
                     *extra_argv]
             with mock.patch("snail_solver.tune_up.run_tune_up",
                             return_value=fake_out) as m_run, \
-                 mock.patch("snail_solver.tune_up.plot_chirp_ridge",
+                 mock.patch("snail_solver.tune_up_plots.plot_chirp_ridge",
                             return_value="fig.png"), \
                  mock.patch.object(sys, "argv", argv):
                 tune_up.main()
@@ -4962,9 +4963,9 @@ class TestColumnFiguresTravelWithTheColumn(unittest.TestCase):
 
         from snail_solver import subharmonic_gate_scan as sgs
         with tempfile.TemporaryDirectory() as d:
-            with mock.patch("snail_solver.tune_up.plot_rabi_table",
+            with mock.patch("snail_solver.tune_up_plots.plot_rabi_table",
                             lambda t, out, **kw: out), \
-                 mock.patch("snail_solver.tune_up.plot_chirp_ridge",
+                 mock.patch("snail_solver.tune_up_plots.plot_chirp_ridge",
                             lambda *a, **kw: a[4]):
                 figs = sgs.render_column_figures(
                     self._run_doc(with_chirp=False), "tag", d)
@@ -4975,8 +4976,8 @@ class TestColumnFiguresTravelWithTheColumn(unittest.TestCase):
 
         from snail_solver import subharmonic_gate_scan as sgs
         with tempfile.TemporaryDirectory() as d:
-            with mock.patch("snail_solver.tune_up.plot_rabi_table",
-                            lambda t, out, **kw: out),                  mock.patch("snail_solver.tune_up.plot_chirp_ridge",
+            with mock.patch("snail_solver.tune_up_plots.plot_rabi_table",
+                            lambda t, out, **kw: out),                  mock.patch("snail_solver.tune_up_plots.plot_chirp_ridge",
                             lambda *a, **kw: a[4]):
                 figs = sgs.render_column_figures(self._run_doc(), "tag", d)
         self.assertEqual(set(figs), {"rabi", "chirp_ridge"})
@@ -4992,7 +4993,7 @@ class TestColumnFiguresTravelWithTheColumn(unittest.TestCase):
             raise RuntimeError("no display")
 
         with tempfile.TemporaryDirectory() as d:
-            with mock.patch("snail_solver.tune_up.plot_rabi_table", boom),                  mock.patch("snail_solver.tune_up.plot_chirp_ridge", boom):
+            with mock.patch("snail_solver.tune_up_plots.plot_rabi_table", boom),                  mock.patch("snail_solver.tune_up_plots.plot_chirp_ridge", boom):
                 figs = sgs.render_column_figures(self._run_doc(), "tag", d)
         self.assertEqual(figs, {})
 
@@ -6851,7 +6852,7 @@ class TestTheRidgeFigureSurvivesAnAdaptiveSpan(unittest.TestCase):
         return out
 
     def _plot(self, chevrons, fit, tmp):
-        from snail_solver.tune_up import plot_chirp_ridge
+        from snail_solver.tune_up_plots import plot_chirp_ridge
         eta = np.array([c["eta"] for c in chevrons])
         table = {"eta": eta, "chevrons": chevrons,
                  "delta_MHz": np.array([c["fit"]["center_GHz"] * 1e3
@@ -6878,7 +6879,7 @@ class TestTheRidgeFigureSurvivesAnAdaptiveSpan(unittest.TestCase):
     def test_the_quad_edges_bracket_the_measured_offsets(self):
         """Centres, not edges, are what a row stores; a gap at every seam
         would otherwise show as white stripes between rows."""
-        from snail_solver.tune_up import _cell_edges
+        from snail_solver.tune_up_plots import _cell_edges
         c = np.array([-2.0, -1.0, 0.0, 1.0, 2.0])
         e = _cell_edges(c)
         self.assertEqual(e.size, c.size + 1)
@@ -6889,12 +6890,12 @@ class TestTheRidgeFigureSurvivesAnAdaptiveSpan(unittest.TestCase):
                                    rtol=0, atol=1e-12)
 
     def test_an_irregular_axis_still_gets_monotone_edges(self):
-        from snail_solver.tune_up import _cell_edges
+        from snail_solver.tune_up_plots import _cell_edges
         e = _cell_edges(np.array([0.0, 0.1, 0.5, 2.0]))
         self.assertTrue(np.all(np.diff(e) > 0))
 
     def test_a_single_point_row_gets_a_cell_not_a_zero_width_sliver(self):
-        from snail_solver.tune_up import _cell_edges
+        from snail_solver.tune_up_plots import _cell_edges
         e = _cell_edges(np.array([3.0]))
         self.assertEqual(e.size, 2)
         self.assertGreater(e[1], e[0])
@@ -6903,7 +6904,7 @@ class TestTheRidgeFigureSurvivesAnAdaptiveSpan(unittest.TestCase):
     def test_a_rejected_row_is_marked_so_a_gap_is_not_read_as_missing_data(self):
         chev = self._rows([15] * 6, drop_at=(2, 4))
         with tempfile.TemporaryDirectory() as tmp:
-            from snail_solver.tune_up import plot_chirp_ridge
+            from snail_solver.tune_up_plots import plot_chirp_ridge
             eta = np.array([c["eta"] for c in chev])
             ridge = np.array([c["fit"]["center_GHz"] * 1e3 for c in chev])
             ridge[[2, 4]] = np.nan
@@ -6916,7 +6917,7 @@ class TestTheRidgeFigureSurvivesAnAdaptiveSpan(unittest.TestCase):
 
     def test_an_empty_table_is_still_refused(self):
         """The one failure that IS a failure: nothing was measured."""
-        from snail_solver.tune_up import plot_chirp_ridge
+        from snail_solver.tune_up_plots import plot_chirp_ridge
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ValueError):
                 plot_chirp_ridge({"eta": np.array([]), "chevrons": []},
@@ -7168,3 +7169,41 @@ class TestAKilledOrResumedRunKeepsItsMeasurements(unittest.TestCase):
         from snail_solver.subharmonic_gate_scan import save_column_rabi
         row = {"ok": True, "run_doc": {"stages": {"rabi": self._rabi_stage()}}}
         self.assertIsNone(save_column_rabi("/proc/nonexistent/c.json", row))
+
+
+class TestTheDragCheckUsesTheRidge(unittest.TestCase):
+    """run_tune_up's DRAG check predicts the DRAG shift from the same ridge the chirp
+    follows; it must pass that ridge on (it crashed on every DRAG run when the ridge
+    became the only chirp source and nothing exercised this path)."""
+
+    def _check(self, law):
+        from unittest import mock
+        from snail_solver import tune_up as TU
+        seen = {}
+
+        def fake_measure(*a, predicted_GHz=None, **kw):
+            seen["predicted_GHz"] = predicted_GHz
+            return {"drag_shift_GHz": predicted_GHz, "excess_GHz": 0.0}
+
+        table = {"fit": {"k2": -0.9, "k4": 0.0, "delta0": 0.0}, "target_eta": 1.2,
+                 "eta": np.linspace(0.4, 1.2, 9)}
+        nodrag = (TU.project_nodrag_mean(table, 1.2, 8, ridge_law=law)
+                  if law is not None else 0.0)
+        with mock.patch.object(TU, "calibrate_drag_offset", fake_measure):
+            out = TU._drag_check(
+                _cfg(), 1.2, 80.0, [], proj={"mean_shift_GHz": nodrag + 1e-4},
+                table=table, law=law, chirp_degree=8, drag_beat_GHz=0.3,
+                drag_n_pump=1, drag_channels=None, span_MHz=40.0, points=5,
+                n_time=11, spec_abs_GHz=None, solver={}, jobs=1, drag_shift_points=0,
+                log=__import__("logging").getLogger("t"))
+        return out, seen
+
+    def test_the_prediction_subtracts_the_ridge_mean(self):
+        law = _poly_ridge_law({"k2": -0.9, "k4": 0.0, "delta0": 0.0})
+        out, seen = self._check(law)
+        self.assertIn("drag_measured", out)
+        self.assertAlmostEqual(seen["predicted_GHz"], 1e-4, places=12)
+
+    def test_a_chirp_free_column_still_checks(self):
+        out, seen = self._check(None)
+        self.assertIn("drag_measured", out)
