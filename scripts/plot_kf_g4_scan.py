@@ -20,6 +20,7 @@ import matplotlib.colors as mcolors  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
+KFREE = float(os.environ.get("KF_KFREE", "3.54"))   # Kerr-free g4 (MHz) marked on the maps
 ETA = os.environ.get("KF_ETA", "2.0")      # title labels only (default: the |eta| = 2 scan)
 
 BANDS = [(1.50, 1.55), (1.63, 1.69), (1.76, 1.80), (1.80, 1.88), (1.88, 1.96), (1.96, 2.00)]
@@ -96,8 +97,8 @@ def main():
         # left: g4 every 0.5 MHz; right: the coupler self-Kerr K(g4) from kerr_table.json
         ax.set_ylabel("g4 (MHz)")
         ax.set_yticks(np.arange(0, gg[-1] + 1e-9, 0.5))
-        ax.axhline(3.54, color="w", lw=0.8, ls="--")
-        ax.text(0.995, 3.54, "K = 0 (g4 = 3.54)", color="w", fontsize=7, ha="right", va="bottom",
+        ax.axhline(KFREE, color="w", lw=0.8, ls="--")
+        ax.text(0.995, KFREE, f"K = 0 (g4 = {KFREE:g})", color="w", fontsize=7, ha="right", va="bottom",
                 transform=ax.get_yaxis_transform(),
                 bbox=dict(boxstyle="round,pad=0.15", fc="k", ec="none", alpha=0.55))
         if len(kg) > 1:
@@ -117,8 +118,8 @@ def main():
     G0, G1 = min(g4s), max(g4s)
     fig, axes = plt.subplots(2, 1, figsize=(13, 8.5), sharex=True)
     for g in g4s:
-        c = "k" if abs(g - 3.54) < 1e-6 else cmap((g - G0) / (G1 - G0))
-        lw = 1.4 if abs(g - 3.54) < 1e-6 else 0.7
+        c = "k" if abs(g - KFREE) < 1e-6 else cmap((g - G0) / (G1 - G0))
+        lw = 1.4 if abs(g - KFREE) < 1e-6 else 0.7
         d = data[g]
         axes[0].semilogy(d["w"], np.maximum(d["leak"], FLOOR), color=c, lw=lw)
         axes[1].plot(d["w"], d["transfer"], color=c, lw=lw)
@@ -172,7 +173,7 @@ def main():
     axes[1].set_ylabel("median transfer")
     for ax in axes:
         ax.set_xlabel("g4 (MHz)")
-        ax.axvline(3.54, color="k", lw=0.8, ls="--")
+        ax.axvline(KFREE, color="k", lw=0.8, ls="--")
         ax.grid(True, color="0.9", lw=0.6)
     axes[0].legend(title="band (GHz)", fontsize=8, frameon=False)
     fig.tight_layout()

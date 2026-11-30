@@ -29,7 +29,7 @@ ETA = os.environ.get("KF_ETA", "2.0")      # title labels only (default: the |et
 TG = os.environ.get("KF_TG", "69.4")
 from matplotlib.patches import Patch  # noqa: E402
 
-KF = 3.54
+KF = float(os.environ.get("KF_KFREE", "3.54"))   # Kerr-free g4 (MHz)
 
 
 def load(out):
@@ -120,7 +120,7 @@ def main():
         if mask_hot:
             handles.insert(0, Patch(facecolor=a.hot_color, edgecolor="0.6",
                                     label=f"overheated coupler ({nh} of {n} points)"))
-        handles.append(plt.Line2D([], [], color="#2a78d6", ls="--", label="Kerr-free g4 = 3.54 MHz"))
+        handles.append(plt.Line2D([], [], color="#2a78d6", ls="--", label=f"Kerr-free g4 = {KF:g} MHz"))
         ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(0, -0.08), ncol=3,
                   frameon=False, fontsize=9)
         ax.set_title(title, fontsize=11)
@@ -158,7 +158,7 @@ def main():
     ng = int(good.sum())
     handles = [Patch(color="#1fa64a", label=f"leakage < {a.good:g}  ({ng} of {n} points, {ng / max(n, 1):.1%})"),
                Patch(color="#111111", label=f"leakage ≥ {a.good:g}"),
-               plt.Line2D([], [], color="#2a78d6", ls="--", label="Kerr-free g4 = 3.54 MHz")]
+               plt.Line2D([], [], color="#2a78d6", ls="--", label=f"Kerr-free g4 = {KF:g} MHz")]
     if n < have.size:
         handles.insert(2, Patch(color="#e6e6e6", label="not computed yet"))
     ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(0, -0.08), ncol=4,

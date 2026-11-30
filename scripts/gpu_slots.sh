@@ -13,6 +13,20 @@ for _k in 0 1 2 3 4 5 6; do SLOTS+=("lcs-akj-08.syr.edu:$_k:1"); done
 NSH=40
 remote=(lcs-akj-05.syr.edu lcs-akj-07.syr.edu lcs-akj-08.syr.edu)
 export HOSTS="lcs-akj-05.syr.edu $(hostname) lcs-akj-07.syr.edu lcs-akj-08.syr.edu"
+# GPU_EXCLUDE="lcs-akj-08.syr.edu ...": leave those boxes out (slots, remotes, sync hosts); NSH
+# becomes the remaining share count, so shard files are s<i>of<NSH>gpu.jsonl with that NSH.
+if [[ -n "${GPU_EXCLUDE:-}" ]]; then
+    _keep=() _rem=() _hosts=() NSH=0
+    for _s in "${SLOTS[@]}"; do
+        IFS=: read -r _h _d _w <<< "$_s"
+        [[ " $GPU_EXCLUDE " == *" $_h "* ]] && continue
+        _keep+=("$_s"); NSH=$((NSH + _w))
+    done
+    for _h in "${remote[@]}"; do [[ " $GPU_EXCLUDE " == *" $_h "* ]] || _rem+=("$_h"); done
+    for _h in $HOSTS; do [[ " $GPU_EXCLUDE " == *" $_h "* ]] || _hosts+=("$_h"); done
+    SLOTS=("${_keep[@]}") remote=("${_rem[@]}")
+    export HOSTS="${_hosts[*]}"
+fi
 
 ts() { date '+%F %T'; }
 
@@ -58,7 +72,7 @@ launch_stage() {
         SESS+=("$h:$n")
         if [[ "$h" == "$(hostname)" ]]; then tmux has-session -t "$n" 2> /dev/null && continue
         else ssh "$h" "tmux has-session -t $n 2> /dev/null" && continue; fi
-        cmd=".venv/bin/python scripts/leak_sweep_gpu.py --jobs $J --shard $idx/$NSH --batch 64 --cr 0.3"
+        cmd=".venv/bin/python scripts/${SWEEP_SCRIPT:-leak_sweep_gpu.py} --jobs $J --shard $idx/$NSH --batch ${SWEEP_BATCH:-64} --cr 0.3"
         cat > "$OUT/launch/$tag.sh" <<EOS
 #!/usr/bin/env bash
 cd $PWD || exit 1
