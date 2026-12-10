@@ -48,6 +48,9 @@ format = [
     "docformatter[tomli]",
 ]
 test = ["pytest"]
+scq = [
+    "scqubits>=5.0",
+]
 
 # Installed by a bare `uv sync`, so `uv run pytest` works out of the box. The
 # `test` extra above is kept for plain-pip installs.

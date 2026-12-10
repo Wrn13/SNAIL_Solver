@@ -80,26 +80,42 @@ def main():
     os.makedirs(os.path.join(out, "figs"), exist_ok=True)
     fig.savefig(os.path.join(out, "figs", "q3_gates.png"), dpi=140)
 
-    S = ["# Three-qubit sweep summary\n", "| gate | points | leak < 1e-2 | leak < 1e-3 | best q3 (leak) |",
+    # A point counts as a GOOD gate only if it also swaps: low leakage with transfer ~0 is a gate
+    # that does nothing (2026-12-02: the old table ranked q3 by leakage alone and its "best"
+    # rows, q3 4.50-4.57, had transfer < 0.04).
+    TMIN = 0.9
+    S = ["# Three-qubit sweep summary\n",
+         f"good = leak < 1e-2 AND transfer > {TMIN} (uncalibrated pulse, so transfer is far from 1 "
+         "at most points)\n",
+         "| gate | points | leak < 1e-2 | good | best good q3 (leak, transfer) |",
          "|---|---|---|---|---|"]
     for name, d in gates.items():
         if d is None:
             continue
-        k = int(np.argmin(d["leak"]))
-        S.append(f"| {name} | {len(d['w3'])} | {int(np.sum(d['leak'] < 1e-2))} | "
-                 f"{int(np.sum(d['leak'] < 1e-3))} | {d['w3'][k]:.3f} ({d['leak'][k]:.1e}) |")
+        ok = (d["leak"] < 1e-2) & (d["transfer"] > TMIN)
+        best = "-"
+        if ok.any():
+            k = int(np.argmin(np.where(ok, d["leak"], np.inf)))
+            best = f"{d['w3'][k]:.3f} ({d['leak'][k]:.1e}, {d['transfer'][k]:.3f})"
+        S.append(f"| {name} | {len(d['w3'])} | {int(np.sum(d['leak'] < 1e-2))} | {int(ok.sum())} | {best} |")
     if g13 is not None and g23 is not None:
         common = np.intersect1d(g13["w3"], g23["w3"])
         l13 = dict(zip(g13["w3"], g13["leak"]))
         l23 = dict(zip(g23["w3"], g23["leak"]))
-        both = [w for w in common if l13[w] < 1e-2 and l23[w] < 1e-2]
-        S.append(f"\nq3 values where BOTH gates have leak < 1e-2: {len(both)} of {len(common)}")
-        best = sorted(common, key=lambda w: max(l13[w], l23[w]))[:10]
-        S.append("\nbest q3 for both gates (max of the two leakages):\n")
-        S.append("| q3 (GHz) | leak 13 | leak 23 |")
-        S.append("|---|---|---|")
+        t13 = dict(zip(g13["w3"], g13["transfer"]))
+        t23 = dict(zip(g23["w3"], g23["transfer"]))
+        good = lambda w: l13[w] < 1e-2 and l23[w] < 1e-2 and t13[w] > TMIN and t23[w] > TMIN
+        both = [w for w in common if good(w)]
+        S.append(f"\nq3 values where BOTH gates are good: {len(both)} of {len(common)}")
+        # closest to good for both: the worse of the two gates, scored by infidelity-like
+        # max(leak, 1 - transfer)
+        score = lambda w: max(l13[w], l23[w], 1 - t13[w], 1 - t23[w])
+        best = sorted(common, key=score)[:10]
+        S.append("\nq3 closest to a good gate for both (sorted by the worst of leak and 1 - transfer):\n")
+        S.append("| q3 (GHz) | leak 13 | transfer 13 | leak 23 | transfer 23 |")
+        S.append("|---|---|---|---|---|")
         for w in best:
-            S.append(f"| {w:.3f} | {l13[w]:.2e} | {l23[w]:.2e} |")
+            S.append(f"| {w:.3f} | {l13[w]:.2e} | {t13[w]:.3f} | {l23[w]:.2e} | {t23[w]:.3f} |")
     open(os.path.join(out, "summary.md"), "w").write("\n".join(S) + "\n")
     print("\n".join(S))
 

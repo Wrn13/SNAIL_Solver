@@ -155,7 +155,9 @@ def key(occ: Sequence[int]) -> str:
 def track(model: FloquetModel, etas: Sequence[float], n_steps: int = 1000,
           weights_on: Sequence[Sequence[int]] = (),
           diabatic_of: Sequence[Sequence[int]] = (),
-          window_GHz: float = 0.15) -> Dict[str, Any]:
+          window_GHz: float = 0.15,
+          propagator: Optional[Callable[[int, float], np.ndarray]] = None,
+          columns_of: Sequence[Sequence[int]] = ()) -> Dict[str, Any]:
     """Label every Floquet branch by its |eta| = 0 Fock state and follow all of them,
     and the diabatic energy of each Fock state in `diabatic_of`.
 
@@ -166,6 +168,11 @@ def track(model: FloquetModel, etas: Sequence[float], n_steps: int = 1000,
     `weights_on`, "diabatic_GHz": {key: (n,)}, "spread_GHz": {key: (n,)},
     "captured": {key: (n,)}, "w_p_GHz"}`` (diabatic averages over `window_GHz`). A ``step_overlap`` well below 1 away from a crossing means the
     |eta| step was too coarse.
+
+    `propagator(n, eta)`, if given, supplies the one-period propagator at the n-th
+    |eta| (e.g. precomputed on a GPU) in place of :func:`period_propagator`. For each
+    Fock state in `columns_of`, ``"columns"[key]`` (n, dim) is the population of the
+    branch LABELLED by that state on every Fock state (its whole mode vector).
     """
     etas = np.asarray(etas, dtype=float)
     if etas[0] != 0.0:
@@ -189,11 +196,15 @@ def track(model: FloquetModel, etas: Sequence[float], n_steps: int = 1000,
     spread = {k: np.empty(len(etas)) for k in d_idx}
     captured = {k: np.empty(len(etas)) for k in d_idx}
     win = float(window_GHz) * TWO_PI
+    c_idx = {key(o): model.fock_index(list(o)) for o in columns_of}
+    cols_out = {k: np.empty((len(etas), dim)) for k in c_idx}
     d_prev = {k: bare[i] for k, i in d_idx.items()}
     prev_vec = np.eye(dim, dtype=complex)                  # label l <-> Fock state l
     prev_eps = bare.copy()
     for n, eta in enumerate(etas):
-        eps, V = quasienergies(model, period_propagator(model, eta, n_steps))
+        U = (period_propagator(model, eta, n_steps) if propagator is None
+             else propagator(n, eta))
+        eps, V = quasienergies(model, U)
         ov = np.abs(prev_vec.conj().T @ V) ** 2           # [label, mode]
         rows, cols = linear_sum_assignment(-ov)
         mode = np.empty(dim, dtype=int)
@@ -206,6 +217,8 @@ def track(model: FloquetModel, etas: Sequence[float], n_steps: int = 1000,
         step[n] = ov[np.arange(dim), mode]
         for k, i in w_idx.items():
             wout[k][n] = np.abs(Vl[i, :]) ** 2
+        for k, i in c_idx.items():
+            cols_out[k][n] = np.abs(Vl[:, i]) ** 2
         for k, i in d_idx.items():
             w = np.abs(V[i, :]) ** 2
             E = d_prev[k]
@@ -221,7 +234,8 @@ def track(model: FloquetModel, etas: Sequence[float], n_steps: int = 1000,
             captured[k][n] = float(w[m].sum())
     return {"eta": etas, "labels": labels, "eps_GHz": eps_out, "own_weight": own,
             "step_overlap": step, "weights": wout, "diabatic_GHz": dia,
-            "spread_GHz": spread, "captured": captured, "w_p_GHz": model.w_p / TWO_PI}
+            "spread_GHz": spread, "captured": captured, "columns": cols_out,
+            "w_p_GHz": model.w_p / TWO_PI}
 
 
 def branch(tr: Dict[str, Any], label: str, diabatic: bool = True) -> np.ndarray:

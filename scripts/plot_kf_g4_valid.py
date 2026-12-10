@@ -4,7 +4,7 @@
 some time in the pulse): the coupler climbed to the truncation edge, so the row is not
 converged in coupler levels (see levels_check/ for the 24/32-level re-runs).
 
-Reads OUT/g4_*/ and OUT/lowwp/g4_*/ rows (whatever exists), writes
+Reads OUT/g4_*/ and OUT/lowwp/g4_*/ rows (whatever exists), writes (each also as .pdf)
   OUT/figs/g4_leak_overheated.png   leakage map, overheated points blotted red
   OUT/figs/g4_leak_valid.png        the same map, every point shown with its leakage and no
                                     overheat marking (2026-11-17); --hot-color white/black
@@ -83,10 +83,23 @@ def main():
     n, nh = int(have.sum()), int(hot.sum())
 
     ew = np.r_[wgrid - 0.0005, wgrid[-1] + 0.0005]
-    eg = np.r_[g4s[0] - 0.025, (g4s[1:] + g4s[:-1]) / 2, g4s[-1] + 0.025]
+    hs = np.median(np.diff(g4s)) / 2 if len(g4s) > 1 else 0.025     # half a grid step
+    eg = np.r_[g4s[0] - hs, (g4s[1:] + g4s[:-1]) / 2, g4s[-1] + hs]
     norm = mcolors.LogNorm(1e-4, 1)
     cmap = plt.get_cmap("magma_r").copy()
-    tk = sorted([g for g in g4s if abs(g * 2 - round(g * 2)) < 1e-6 and abs(g - KF) > 0.2] + [KF])
+    # g4 ticks at a step chosen from the range (0.5 MHz for the 0-6 MHz maps) plus the Kerr-free
+    # g4; K labels interpolated from kerr_table.json (ticks need not be grid rows)
+    span = g4s[-1] - g4s[0]
+    raw = span / 14
+    e = 10 ** np.floor(np.log10(raw))
+    gs = next(m * e for m in (1, 2, 2.5, 5, 10) if m * e >= raw - 1e-12)
+    tk = np.arange(np.ceil(g4s[0] / gs) * gs, g4s[-1] + 1e-9, gs)
+    tk = sorted([g for g in tk if abs(g - KF) > 0.4 * gs] + [KF])
+    kg = np.array(sorted(K))
+    kv = np.array([K[g] for g in kg])
+
+    def tlabel(g):
+        return f"{g:.2f}" + (f"  (K {np.interp(g, kg, kv):+.0f})" if len(kg) > 1 else "")
 
     def frame(title, fname, mask_hot, blot):
         fig, ax = plt.subplots(figsize=(14, 7.5))
@@ -108,8 +121,7 @@ def main():
         fig.colorbar(pm, ax=ax, label="leakage (uncalibrated gate)", pad=0.01)
         ax.axhline(KF, color="#2a78d6", lw=0.9, ls="--")
         ax.set_yticks(tk)
-        ax.set_yticklabels([f"{g:.2f}" + (f"  (K {K[round(g, 2)]:+.0f})" if round(g, 2) in K else "")
-                            for g in tk], fontsize=8)
+        ax.set_yticklabels([tlabel(g) for g in tk], fontsize=8)
         ax.set_ylabel("g4 (MHz)   (K = coupler self-Kerr, MHz)")
         ax.set_xlabel("ω_p (GHz)")
         ax.set_xlim(w0 - 0.0005, w1 + 0.0005)
@@ -127,6 +139,7 @@ def main():
         fig.tight_layout()
         p = os.path.join(a.out, "figs", fname)
         fig.savefig(p, dpi=150)
+        fig.savefig(os.path.splitext(p)[0] + ".pdf")
         plt.close(fig)
         print("->", p)
 
@@ -149,8 +162,7 @@ def main():
                   shading="flat", rasterized=True)
     ax.axhline(KF, color="#2a78d6", lw=0.9, ls="--")
     ax.set_yticks(tk)
-    ax.set_yticklabels([f"{g:.2f}" + (f"  (K {K[round(g, 2)]:+.0f})" if round(g, 2) in K else "")
-                        for g in tk], fontsize=8)
+    ax.set_yticklabels([tlabel(g) for g in tk], fontsize=8)
     ax.set_ylabel("g4 (MHz)   (K = coupler self-Kerr, MHz)")
     ax.set_xlabel("ω_p (GHz)")
     ax.set_xlim(w0 - 0.0005, w1 + 0.0005)
@@ -168,6 +180,7 @@ def main():
     fig.tight_layout()
     pth = os.path.join(a.out, "figs", "g4_leak_threshold.png")
     fig.savefig(pth, dpi=150)
+    fig.savefig(os.path.splitext(pth)[0] + ".pdf")
     plt.close(fig)
     print("->", pth)
 

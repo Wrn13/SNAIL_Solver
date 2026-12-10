@@ -1,9 +1,9 @@
 """Plots for the uncalibrated g4 scan around the Kerr-free point (kf_g4_scan.sh).
 
 Reads OUT/g4_*/s*of*.jsonl and OUT/lowwp/g4_*/s*of*.jsonl (leak_sweep.py rows) and OUT/kerr_table.json, writes:
-  OUT/figs/g4_maps.png       leakage (log) and transfer vs (w_p, g4), heat maps
-  OUT/figs/g4_lines.png      leakage and transfer vs w_p, one line per g4
-  OUT/figs/g4_bands.png      per band: median and best leakage, median transfer vs g4
+  OUT/figs/g4_maps.png/.pdf   leakage (log) and transfer vs (w_p, g4), heat maps
+  OUT/figs/g4_lines.png/.pdf  leakage and transfer vs w_p, one line per g4
+  OUT/figs/g4_bands.png/.pdf  per band: median and best leakage, median transfer vs g4
   OUT/summary.txt            the band table
 
 Usage:  plot_kf_g4_scan.py OUT
@@ -63,6 +63,13 @@ def kerr(out):
     return {round(r["g4_MHz"], 2): np.mean(list(r["K_MHz"].values())) for r in t["rows"]}
 
 
+def nice_step(span, n=14):
+    """Smallest of 0.25/0.5/1/2/2.5/5 x 10^k giving at most ~n ticks over span."""
+    raw = span / n
+    e = 10 ** np.floor(np.log10(raw))
+    return next(m * e for m in (1, 2, 2.5, 5, 10) if m * e >= raw - 1e-12)
+
+
 def glabel(g4, K):
     k = K.get(round(g4, 2))
     return f"g4 = {g4:.2f}" + (f" (K {k:+.1f})" if k is not None else "")
@@ -83,8 +90,9 @@ def main():
     fig, axes = plt.subplots(2, 1, figsize=(13, 8.5), sharex=True)
     edges_w = np.r_[w - 0.0005, w[-1] + 0.0005]
     gg = np.array(full)
-    edges_g = np.r_[gg[0] - 0.05, (gg[1:] + gg[:-1]) / 2, gg[-1] + 0.05] if len(gg) > 1 \
-        else np.array([gg[0] - 0.05, gg[0] + 0.05])
+    hs = np.median(np.diff(gg)) / 2 if len(gg) > 1 else 0.05      # half a grid step
+    edges_g = np.r_[gg[0] - hs, (gg[1:] + gg[:-1]) / 2, gg[-1] + hs] if len(gg) > 1 \
+        else np.array([gg[0] - hs, gg[0] + hs])
     L = np.array([np.maximum(data[g]["leak"], FLOOR) for g in full])
     T = np.array([data[g]["transfer"] for g in full])
     p0 = axes[0].pcolormesh(edges_w, edges_g, L, norm=mcolors.LogNorm(1e-4, 1), cmap="magma_r")
@@ -94,9 +102,12 @@ def main():
     kg = np.array(sorted(K))
     kv = np.array([K[g] for g in kg])
     for ax in axes:
-        # left: g4 every 0.5 MHz; right: the coupler self-Kerr K(g4) from kerr_table.json
+        # left: g4 at a step chosen from the g4 range (0.5 MHz for the 0-6 MHz maps);
+        # right: the coupler self-Kerr K(g4) from kerr_table.json, over its whole range
         ax.set_ylabel("g4 (MHz)")
-        ax.set_yticks(np.arange(0, gg[-1] + 1e-9, 0.5))
+        gs = nice_step(gg[-1] - gg[0])
+        ax.set_yticks(np.arange(np.ceil(gg[0] / gs) * gs, gg[-1] + 1e-9, gs))
+        ax.set_ylim(edges_g[0], edges_g[-1])
         ax.axhline(KFREE, color="w", lw=0.8, ls="--")
         ax.text(0.995, KFREE, f"K = 0 (g4 = {KFREE:g})", color="w", fontsize=7, ha="right", va="bottom",
                 transform=ax.get_yaxis_transform(),
@@ -104,13 +115,16 @@ def main():
         if len(kg) > 1:
             sec = ax.secondary_yaxis("right", functions=(lambda g: np.interp(g, kg, kv),
                                                          lambda k: np.interp(k, kv, kg)))
-            sec.set_yticks(np.arange(-50, kv.max() + 1e-9, 10))
+            kmin, kmax = np.interp(edges_g[[0, -1]], kg, kv)
+            ks = nice_step(kmax - kmin)
+            sec.set_yticks(np.arange(np.ceil(kmin / ks) * ks, kmax + 1e-9, ks))
             sec.set_ylabel("coupler self-Kerr K (MHz)")
     axes[1].set_xlabel("ω_p (GHz)")
     fig.suptitle(f"Uncalibrated gate, |η| = {ETA}, 16 coupler levels: leakage and transfer vs "
                  "ω_p and g4", fontsize=10)
     fig.tight_layout()
     fig.savefig(os.path.join(figs, "g4_maps.png"), dpi=140)
+    fig.savefig(os.path.join(figs, "g4_maps.pdf"))
     plt.close(fig)
 
     # ---- line plots -----------------------------------------------------------------
@@ -137,6 +151,7 @@ def main():
     fig.suptitle(f"Uncalibrated gate, |η| = {ETA}: one line per g4 (black: Kerr-free; grey "
                  "band: ω_s/n coupler heating)", fontsize=10)
     fig.savefig(os.path.join(figs, "g4_lines.png"), dpi=140)
+    fig.savefig(os.path.join(figs, "g4_lines.pdf"))
     plt.close(fig)
 
     # ---- band summary ---------------------------------------------------------------
@@ -178,6 +193,7 @@ def main():
     axes[0].legend(title="band (GHz)", fontsize=8, frameon=False)
     fig.tight_layout()
     fig.savefig(os.path.join(figs, "g4_bands.png"), dpi=140)
+    fig.savefig(os.path.join(figs, "g4_bands.pdf"))
     plt.close(fig)
     print("->", figs)
     # overheated-coupler maps (scripts/plot_kf_g4_valid.py), redrawn with every refresh

@@ -1,12 +1,16 @@
 """Coupler-level convergence at |eta| = 2.0 (Kerr-free), from levels_convergence.py --eta 2.0.
 
-Two panels vs coupler levels, error against the 28-level run:
-  left   leakage error |leak(L) - leak(28)| / max(leak(28), 1e-6)
-  right  transfer error |T(L) - T(28)|
-Thin grey: each test point. Black: the worst over the points that count. Dashed orange: the
-3 w_p ~ w_s coupler-heating points (n_c ~ 6-8, broken gates), shown but excluded.
+Three panels vs coupler levels N, each error taken against the 28-level reference run:
+  left    leakage, relative    |leak(N) - leak(28)| / max(leak(28), 1e-6)   (> 1: N over-leaks 2x+)
+  middle  leakage, absolute    |leak(N) - leak(28)|
+  right   transfer, absolute   |T(N) - T(28)|
+Summary of the test points that count (outside the 3 w_p ~ w_s coupler-heating band): grey band =
+their full spread, thin line = median, bold line = worst. The two heating points (n_c ~ 6-8,
+broken gates) are left out of the figure (state that in the caption). Dotted line: the 1e-3
+tolerance; blue marker: the 16 levels chosen for the calibration, with its worst-case errors.
 
 Usage:  plot_levels_eta2.py [DIR]   (default results/levels/levels_convergence_eta2_2026-11-06)
+        -> DIR/figs/levels_eta2.png / .pdf
 """
 import json
 import os
@@ -16,10 +20,28 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
+from matplotlib.lines import Line2D  # noqa: E402
+from matplotlib.patches import Patch  # noqa: E402
 
 REF = 28
-HEATING = {1.570, 1.618}
+CHOSEN = 16
+TOL = 1e-3
+HEATING = (1.570, 1.618)
 FLOOR = 1e-8
+INK, INK2, GRID = "#0b0b0b", "#52514e", "#e4e3df"
+BAND, MED, WORST = "#c9c8c3", "#7a7975", "#0b0b0b"
+CHOSEN_C = "#2a78d6"
+
+
+def err(v, n, key, rel):
+    a, b = v[n][key], v[REF][key]
+    e = abs(a - b) / max(b, 1e-6) if rel else abs(a - b)
+    return max(e, FLOOR)
+
+
+def sci(x):
+    m, e = f"{x:.0e}".split("e")
+    return f"${m}\\times10^{{{int(e)}}}$"
 
 
 def main():
@@ -28,62 +50,60 @@ def main():
     for line in open(os.path.join(out, "kerrfree.jsonl")):
         r = json.loads(line)
         runs.setdefault(round(r["w_p_GHz"], 3), {})[r["levels"]] = r
-    keep = [w for w in runs if w not in HEATING]
+    keep = sorted(w for w in runs if w not in HEATING)
     Ls = sorted({n for v in runs.values() for n in v if n != REF})
+    missing = [(w, n) for w in runs for n in Ls + [REF] if n not in runs[w]]
+    assert not missing, f"incomplete run, missing (w_p, N): {missing[:5]}"
 
-    def err(v, n, key):
-        a, b = v[n][key], v[REF][key]
-        return abs(a - b) / max(b, 1e-6) if key == "leak" else abs(a - b)
-
-    fig, axes = plt.subplots(1, 2, figsize=(13, 5.2), sharex=True)
-    for ax, key, title in ((axes[0], "leak", "leakage: relative error vs 28 levels"),
-                           (axes[1], "transfer", "transfer: absolute error vs 28 levels")):
-        for w, v in sorted(runs.items()):
-            ns = [n for n in Ls if n in v]
-            y = np.maximum([err(v, n, key) for n in ns], FLOOR)
-            if w in HEATING:
-                ax.semilogy(ns, y, color="#eb6834", ls="--", lw=1.4, marker="o", ms=4, zorder=3)
-            else:
-                ax.semilogy(ns, y, color="0.75", lw=0.9, marker="o", ms=2.5, zorder=2)
-        wl, wy, full = [], [], []
-        for n in Ls:
-            e = [err(runs[w], n, key) for w in keep if n in runs[w]]
-            if e:
-                wl.append(n)
-                wy.append(max(max(e), FLOOR))
-                full.append(len(e) == len(keep))
-        wl, wy, full = np.array(wl), np.array(wy), np.array(full)
-        ax.semilogy(wl, wy, color="0.1", lw=2.2, zorder=4)
-        ax.scatter(wl[full], wy[full], color="0.1", s=36, zorder=5)
-        ax.scatter(wl[~full], wy[~full], facecolor="white", edgecolor="0.1", s=36, zorder=5)
-        for y, lab in ((1e-2, "1 %"), (1e-3, "0.1 %")) if key == "leak" else ((1e-2, "0.01"),):
-            ax.axhline(y, color="0.45", ls=":", lw=1)
-            ax.text(Ls[-1] + 0.3, y * 1.15, lab, fontsize=8, color="0.35", ha="right")
-        ax.axvline(16, color="#2a78d6", lw=1.2, alpha=0.6, zorder=1)
-        ax.set_title(title, fontsize=10)
-        ax.set_xlabel("coupler levels")
-        ax.set_xticks(Ls + [REF])
-        ax.set_xlim(Ls[0] - 0.5, REF + 0.5)
-        ax.set_ylim(FLOOR * 0.7, 3)
-        ax.grid(True, color="0.92", lw=0.6)
+    plt.rcParams.update({"font.size": 8, "axes.edgecolor": INK2, "axes.labelcolor": INK,
+                         "xtick.color": INK2, "ytick.color": INK2, "text.color": INK,
+                         "mathtext.fontset": "dejavusans", "axes.linewidth": 0.6,
+                         "xtick.major.width": 0.6, "ytick.major.width": 0.6,
+                         "pdf.fonttype": 42})
+    fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.7), sharex=True)
+    # (key, relative?, title, y label, y max)
+    panels = (("leak", True, "(a) Leakage, Relative Error",
+               r"$|L_N - L_{28}| \,/\, L_{28}$", 2e2),
+              ("leak", False, "(b) Leakage, Absolute Error", r"$|L_N - L_{28}|$", 2),
+              ("transfer", False, "(c) Transfer, Absolute Error", r"$|T_N - T_{28}|$", 2))
+    x = np.array(Ls)
+    for ax, (key, rel, name, ylab, ymax) in zip(axes, panels):
+        E = np.array([[err(runs[w], n, key, rel) for n in Ls] for w in keep])   # points x levels
+        ax.fill_between(x, E.min(0), E.max(0), color=BAND, alpha=0.55, lw=0, zorder=1)
+        ax.plot(x, np.median(E, 0), color=MED, lw=1.0, zorder=3)
+        ax.plot(x, E.max(0), color=WORST, lw=1.6, marker="o", ms=3.2, zorder=4)
+        ax.axhline(TOL, color=INK2, lw=0.7, ls=":", zorder=2)
+        ax.axvline(CHOSEN, color=CHOSEN_C, lw=0.8, alpha=0.7, zorder=0)
+        worst = E.max(0)[Ls.index(CHOSEN)]
+        ax.plot(CHOSEN, worst, "o", ms=6.5, mfc="none", mec=CHOSEN_C, mew=1.0, zorder=5)
+        ax.text(CHOSEN + 0.4, ymax / 3, f"$N = {CHOSEN}$\nworst {sci(worst)}", fontsize=6.5,
+                color=CHOSEN_C, va="top", ha="left")
+        ax.set_title(name, fontsize=8, loc="left", pad=6)
+        ax.set_ylabel(ylab, labelpad=2)
+        ax.set_yscale("log")
+        ax.set_ylim(FLOOR * 0.6, ymax)
+        ax.set_yticks([10.0 ** p for p in range(-8, int(np.log10(ymax)) + 1, 2)])
+        ax.set_xticks(Ls[::2] + [Ls[-1]])
+        ax.set_xlim(Ls[0] - 0.5, Ls[-1] + 0.5)
+        ax.grid(True, which="major", color=GRID, lw=0.5, zorder=0)
+        ax.set_axisbelow(True)
         for s in ("top", "right"):
             ax.spines[s].set_visible(False)
-    axes[0].text(16.2, 1.2, "16 levels", color="#2a78d6", fontsize=9)
-    from matplotlib.lines import Line2D
-    h = [Line2D([], [], color="0.1", lw=2.2, marker="o", ms=6,
-                label=f"worst of {len(keep)} points (open marker: not all run yet)"),
-         Line2D([], [], color="0.75", lw=0.9, marker="o", ms=3, label="each test point"),
-         Line2D([], [], color="#eb6834", ls="--", lw=1.4, marker="o", ms=4,
-                label="1.570, 1.618 GHz: 3ω_p ≈ ω_s heating (excluded)")]
-    fig.legend(handles=h, loc="upper center", ncol=3, frameon=False, fontsize=9,
-               bbox_to_anchor=(0.5, 0.94))
-    fig.suptitle("Kerr-free coupler, |η| = 2.0 (uncalibrated, t_g = 69 ns): "
-                 "how many coupler levels are needed", fontsize=11, y=0.985)
-    fig.tight_layout(rect=(0, 0, 1, 0.87))
+    axes[1].set_xlabel("Coupler Levels $N$ (reference: $N = 28$)")
+    axes[0].text(Ls[-1], TOL * 1.4, f"tolerance $10^{{{int(np.log10(TOL))}}}$",
+                 fontsize=6.5, color=INK2, va="bottom", ha="right")
+    h = [Line2D([], [], color=WORST, lw=1.6, marker="o", ms=3.2,
+                label=f"Worst of {len(keep)} points"),
+         Line2D([], [], color=MED, lw=1.0, label="Median"),
+         Patch(color=BAND, alpha=0.55, lw=0, label="Range")]
+    fig.legend(handles=h, loc="lower center", bbox_to_anchor=(0.5, -0.02), ncol=3,
+               frameon=False, fontsize=7.5, handlelength=1.8)
+    fig.tight_layout(rect=(0, 0.07, 1, 1), w_pad=1.5)
     os.makedirs(os.path.join(out, "figs"), exist_ok=True)
-    path = os.path.join(out, "figs", "levels_eta2.png")
-    fig.savefig(path, dpi=150)
-    print(path)
+    stem = os.path.join(out, "figs", "levels_eta2")
+    fig.savefig(stem + ".pdf", bbox_inches="tight")
+    fig.savefig(stem + ".png", dpi=300, bbox_inches="tight")
+    print(stem + ".pdf/.png")
 
 
 if __name__ == "__main__":
