@@ -32,7 +32,7 @@ def load(out, keep=None):
 
 
 S = load(scq)
-T = load(tq, keep=set(S))
+T = load(tq)
 g4s = sorted({g for g, _ in S})
 wps = np.round(np.arange(0.06, 2.5 + 1e-9, 0.01), 3)
 gi = {g: i for i, g in enumerate(g4s)}
@@ -62,14 +62,20 @@ mlabel = "fixed λ = 0.1 (g solved per point)" if mode == "lambda" else "fixed g
 fig, ax = plt.subplots(3, 1, figsize=(13, 11), sharex=True,
                        gridspec_kw={"height_ratios": [1, 2.4, 2.4]}, constrained_layout=True)
 w_r = sorted(ref)
+_ins = [i for i in range(1, len(w_r)) if w_r[i] - w_r[i - 1] > 0.015]   # break lines over skipped w_p
+for i in reversed(_ins):
+    w_r.insert(i, None)
+_wk = list(w_r)
+_y = lambda key: [np.nan if w is None else ref[w][key] for w in _wk]
+w_r = [np.nan if w is None else w for w in _wk]
 a0 = ax[0]
-a0.plot(w_r, [ref[w]["lam_b"] for w in w_r], color="#2a6fdb", lw=1.6, label=f"λ_b (scqubits, {mode})")
-a0.plot(w_r, [ref[w]["lam_a"] for w in w_r], color="#2a6fdb", lw=1.0, ls=":", label="λ_a")
+a0.plot(w_r, _y("lam_b"), color="#2a6fdb", lw=1.6, label=f"λ_b (scqubits, {mode})")
+a0.plot(w_r, _y("lam_a"), color="#2a6fdb", lw=1.0, ls=":", label="λ_a")
 a0.axhline(0.1, color="0.5", lw=0.8, ls="--", label="λ = 0.1 (TQ run)")
 a0.set_ylabel("λ")
 a0.set_ylim(0, 0.7)
 a1 = a0.twinx()
-a1.plot(w_r, [ref[w]["t_g_ns"] for w in w_r], color="#d9480f", lw=1.4, label="t_g (scqubits)")
+a1.plot(w_r, _y("t_g_ns"), color="#d9480f", lw=1.4, label="t_g (scqubits)")
 a1.axhline(69.44, color="#d9480f", lw=0.8, ls="--", label="t_g = 69.4 ns (TQ run)")
 a1.set_ylabel("t_g (ns)")
 h0, l0 = a0.get_legend_handles_labels()
