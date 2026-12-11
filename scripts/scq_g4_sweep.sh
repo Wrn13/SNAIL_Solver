@@ -190,6 +190,7 @@ EOS
     echo "[$(ts)] stage $ST rows home: $(cat $OUT/g4_*/s*gpu.jsonl 2> /dev/null | wc -l)" \
          "(jobs: $(python3 -c "import json;print(sum(len(g['wp']) for g in json.load(open('$J'))['groups']))"))"
     .venv/bin/python scripts/plot_kf_g4_valid.py "$OUT" > "$OUT/plot_$ST.log" 2>&1
+    .venv/bin/python scripts/plot_scq_g4_coarse.py "$OUT" "$TQ" >> "$OUT/plot_$ST.log" 2>&1
     .venv/bin/python scripts/plot_kf_g4_compare.py "$TQ" "$OUT" >> "$OUT/plot_$ST.log" 2>&1 \
         && echo "[$(ts)] stage $ST: maps + TQ comparison -> $OUT/figs" \
         || echo "[$(ts)] stage $ST plots failed ($OUT/plot_$ST.log)"
