@@ -69,8 +69,13 @@ def main():
     data, K = load(a.out), kerr(a.out)
     g4s = np.array(sorted(data))
     ws = np.array(sorted({w for v in data.values() for w in v}))
-    w0, w1 = 0.010, 2.000
-    wgrid = np.round(np.arange(w0, w1 + 5e-4, 0.001), 3)
+    # w_p grid from the data: its step (1 MHz for the full maps, 10 MHz for coarse stages -- a fixed
+    # 1 MHz grid drew coarse maps as thin stripes) and its range (at least 0.010..2.000 GHz)
+    dw = np.diff(ws)
+    step = 0.001 if len(dw) == 0 or dw.min() < 0.0015 else round(float(np.median(dw)), 3)
+    w0 = min(0.010, ws.min()) if step == 0.001 else ws.min()
+    w1 = max(2.000, ws.max())
+    wgrid = np.round(np.arange(w0, w1 + step / 2, step), 3)
     col = {w: i for i, w in enumerate(wgrid)}
     L = np.full((len(g4s), len(wgrid)), np.nan)
     T = np.full_like(L, np.nan)
@@ -82,7 +87,7 @@ def main():
     hot = have & (T > a.thresh)
     n, nh = int(have.sum()), int(hot.sum())
 
-    ew = np.r_[wgrid - 0.0005, wgrid[-1] + 0.0005]
+    ew = np.r_[wgrid - step / 2, wgrid[-1] + step / 2]
     hs = np.median(np.diff(g4s)) / 2 if len(g4s) > 1 else 0.025     # half a grid step
     eg = np.r_[g4s[0] - hs, (g4s[1:] + g4s[:-1]) / 2, g4s[-1] + hs]
     norm = mcolors.LogNorm(1e-4, 1)
@@ -124,7 +129,7 @@ def main():
         ax.set_yticklabels([tlabel(g) for g in tk], fontsize=8)
         ax.set_ylabel("g4 (MHz)   (K = coupler self-Kerr, MHz)")
         ax.set_xlabel("ω_p (GHz)")
-        ax.set_xlim(w0 - 0.0005, w1 + 0.0005)
+        ax.set_xlim(w0 - step / 2, w1 + step / 2)
         ax.set_ylim(eg[0], eg[-1])
         handles = [Patch(color="#e6e6e6", label="not computed yet")]
         if blot:
@@ -165,7 +170,7 @@ def main():
     ax.set_yticklabels([tlabel(g) for g in tk], fontsize=8)
     ax.set_ylabel("g4 (MHz)   (K = coupler self-Kerr, MHz)")
     ax.set_xlabel("ω_p (GHz)")
-    ax.set_xlim(w0 - 0.0005, w1 + 0.0005)
+    ax.set_xlim(w0 - step / 2, w1 + step / 2)
     ax.set_ylim(eg[0], eg[-1])
     ng = int(good.sum())
     handles = [Patch(color="#1fa64a", label=f"leakage < {a.good:g}  ({ng} of {n} points, {ng / max(n, 1):.1%})"),
