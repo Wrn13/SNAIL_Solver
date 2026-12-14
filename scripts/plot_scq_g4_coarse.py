@@ -1,6 +1,6 @@
 """Coarse (10 MHz) g4 x w_p maps of the scqubits-coupler sweep, next to the TQ run on the same cells.
 
-  plot_scq_g4_coarse.py SCQ_OUT [TQ_OUT]  ->  SCQ_OUT/figs/scq_coarse_map.{png,pdf}, scq_coarse_summary.md
+  plot_scq_g4_coarse.py SCQ_OUT [TQ_OUT[,TQ_OUT2...]]  ->  SCQ_OUT/figs/scq_coarse_map.{png,pdf}, scq_coarse_summary.md
 
 Panels: (top) lambda_b and t_g vs w_p of the scqubits run (fixed g: lambda follows qubit B);
 (middle) scqubits leakage; (bottom) TQ leakage (fixed lambda = 0.1) on the same w_p cells.
@@ -32,7 +32,9 @@ def load(out, keep=None):
 
 
 S = load(scq)
-T = load(tq)
+T = {}
+for _d in tq.split(","):       # several TQ folders (e.g. the original + the 2.0-2.5 GHz extension)
+    T.update(load(_d))
 g4s = sorted({g for g, _ in S})
 wps = np.round(np.arange(0.06, 2.5 + 1e-9, 0.01), 3)
 gi = {g: i for i, g in enumerate(g4s)}

@@ -259,6 +259,31 @@ def test_exchange_reference_then_fixed_g_retune():
     assert obs["lambda"][1] > _static_obs(ref, False)["lambda"][1]     # closer to the coupler
 
 
+
+def test_alpha_fallback_at_the_02_11_collision():
+    """Qubit B at w_a + |alpha| (|02> ~ |11>): its dressed |2> is ~50/50, the dressed-alpha
+    fit fails; the fallback holds B's bare alpha, fits its dressed f01 and records it."""
+    dims = [5, 5, 8]
+    spec = {0: {"f01_GHz": 3.5, "alpha_GHz": -0.12}, 1: {"f01_GHz": 3.62, "alpha_GHz": -0.12}}
+    with pytest.raises(RuntimeError):
+        ScqubitsTransmonCoupler.calibrated(spec, 4.7, {0: 0.1, 1: 0.1}, {}, dims)
+    q = ScqubitsTransmonCoupler.calibrated(spec, 4.7, {0: 0.1, 1: 0.1}, {}, dims,
+                                           alpha_fallback=True)
+    assert q.targets["alpha_spec"] == {0: "dressed", 1: "bare"}
+    assert q.transmons[1]["alpha_GHz"] == -0.12                 # bare, as given
+    obs = q.dressed_observables()                                # |2_B> optional now
+    assert abs(obs["f01_GHz"][1] - 3.62) < 1e-6
+    assert abs(obs["lambda"][1] - 0.1) < 1e-6
+
+
+def test_degenerate_lambda_target_is_rejected():
+    """Dressed qubit and coupler targets at the same frequency: lambda = 0.1 is not reachable;
+    a g ~ 0 'solution' (arbitrary degenerate eigenvectors) must not be accepted."""
+    spec = {0: {"f01_GHz": 3.5, "alpha_GHz": -0.12}, 1: {"f01_GHz": 4.7, "alpha_GHz": -0.12}}
+    with pytest.raises(RuntimeError):
+        ScqubitsTransmonCoupler.calibrated(spec, 4.7, {0: 0.1, 1: 0.1}, {}, [5, 5, 8],
+                                           alpha_fallback=True)
+
 # ------------------------------------------------------------------ engine and runner
 def test_jax_engine_matches_qutip_propagator():
     pytest.importorskip("jax")

@@ -83,6 +83,9 @@ def scq_settings(dev):
             "transmon_spec": str(s.get("transmon_spec", "dressed")),
             "snail_in_fit": bool(s.get("snail_in_fit", False)),
             "ng": float(s.get("ng", 0.0)), "ncut": int(s.get("ncut", 31)),
+            # dressed-alpha fit falls back to bare alpha where the dressed |2> is not
+            # identifiable or would need an unphysical bare alpha (ScqubitsTransmonCoupler.calibrated)
+            "alpha_fallback": bool(s.get("alpha_fallback", True)),
             "exchange_GHz": ({int(k): 1e-3 * float(v) for k, v in s["exchange_MHz"].items()}
                              if s.get("exchange_MHz") else None)}
 
@@ -112,7 +115,8 @@ def model_at(dev, cfg, opts):
             here, float(cfg["coupler_freq_GHz"]),
             {0: float(dev["lam_a"]), 1: float(dev["lam_b"])}, g_n, dims,
             transmon_spec=opts["transmon_spec"], snail_in_fit=opts["snail_in_fit"],
-            ng=opts["ng"], ncut=opts["ncut"], drive_gauge=opts["drive_gauge"])
+            ng=opts["ng"], ncut=opts["ncut"], drive_gauge=opts["drive_gauge"],
+            alpha_fallback=opts["alpha_fallback"])
     nominal = {k: {"f01_GHz": float(f), "alpha_GHz": aq}
                for k, f in enumerate(dev["qubit_freqs_GHz"])}
     w_s = float(dev["coupler_freq_GHz"])
@@ -127,7 +131,7 @@ def model_at(dev, cfg, opts):
         here, float(cfg["coupler_freq_GHz"]), {}, g_n, dims,
         transmon_spec=opts["transmon_spec"], snail_in_fit=opts["snail_in_fit"],
         ng=opts["ng"], ncut=opts["ncut"], fixed_couplings_GHz=g, fixed_coupler_GHz=ws,
-        drive_gauge=opts["drive_gauge"])
+        drive_gauge=opts["drive_gauge"], alpha_fallback=opts["alpha_fallback"])
 
 
 def prepare(device_path, wp, eta, levels, chirp=None):
@@ -165,6 +169,7 @@ def prepare(device_path, wp, eta, levels, chirp=None):
         g_ex[str(k)] = round(1e3 * model.couplings_GHz[k] * abs(n[0, 1]), 6)
     return dict(cpl=model, t_g=t_g, pk=float(pk), lin=lin, D=D, wp=wp,
                 coupling=opts["coupling"], g_exchange_MHz=g_ex,
+                alpha_spec={str(k): v for k, v in model.targets["alpha_spec"].items()},
                 lam=(float(lam[0]), float(lam[1])),
                 g_n={int(n): float(g) for n, g in model.g_n_GHz.items()})
 
@@ -340,6 +345,7 @@ def run_batch(preps, eta, levels, cr):
                      "coupler": "scqubits",
                      "coupling": p["coupling"], "drive_gauge": p["cpl"].drive_gauge,
                      "transmon_levels": int(p["cpl"].dims[0]), "g_exchange_MHz": p["g_exchange_MHz"],
+                     "alpha_spec": p["alpha_spec"],
                      "lam_a": round(p["lam"][0], 7),
                      "lam_b": round(p["lam"][1], 7),
                      "g_n_MHz": {str(n): 1e3 * g for n, g in sorted(p["g_n"].items())}})

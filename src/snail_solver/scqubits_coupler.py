@@ -264,6 +264,11 @@ class ScqubitsTransmonCoupler:
         self.ng, self.ncut = float(ng), int(ncut)
         self.coupler_freq_GHz = float(coupler_freq_GHz)
         self.targets = dict(targets or {})
+        # transmons calibrated with their bare alpha held (alpha_fallback): their dressed |2>
+        # is not a calibration target and need not be identifiable
+        self.bare_alpha_modes = tuple(int(k) for k, v in
+                                      (self.targets.get("alpha_spec") or {}).items()
+                                      if v == "bare")
 
         # transmon spectra (exact, scqubits) in kept levels
         self._E: Dict[int, np.ndarray] = {}
@@ -580,7 +585,8 @@ class ScqubitsTransmonCoupler:
         """Dressed 0->1 frequencies and anharmonicities (GHz) and lambda_i = |<0~|Phi_S|1~_i>|
         of a static Hamiltonian (default: this coupler's)."""
         return _dressed_observables(self.static_hamiltonian() if H is None else H,
-                                    self.dims, self.coupler_index, self.transmon_modes)
+                                    self.dims, self.coupler_index, self.transmon_modes,
+                                    optional_alpha=self.bare_alpha_modes)
 
     def describe(self) -> str:
         c = self.coupler_index
@@ -615,8 +621,15 @@ class ScqubitsTransmonCoupler:
                    ng: float = 0.0, ncut: int = 31,
                    fixed_couplings_GHz: Optional[Dict[int, float]] = None,
                    fixed_coupler_GHz: Optional[float] = None,
-                   drive_gauge: str = "flux") -> "ScqubitsTransmonCoupler":
+                   drive_gauge: str = "flux",
+                   alpha_fallback: bool = False) -> "ScqubitsTransmonCoupler":
         """Solve the bare parameters from the device's dressed numbers (module docstring).
+
+        alpha_fallback (transmon_spec="dressed"): if the full dressed fit fails -- a
+        transmon's dressed |2> is not identifiable (|02>-|11> collision, a transmon on the
+        coupler) or holding the dressed alpha needs an unphysical bare alpha -- retry holding
+        the alpha of transmon 1, then 0, then both at its BARE value (fixed E_J/E_C), fitting
+        only their dressed f01. ``targets["alpha_spec"]`` records which spec each transmon got.
 
         dressed : {mode: {"f01_GHz", "alpha_GHz"}} per transmon (dressed if
             transmon_spec="dressed", else bare); coupler_freq_GHz is the dressed coupler
@@ -627,12 +640,26 @@ class ScqubitsTransmonCoupler:
             coupler_freq_GHz and lambdas arguments are then not targets.
         """
         fixed = fixed_couplings_GHz is not None
-        bare = _calibrate(dressed, float(coupler_freq_GHz), lambdas, g_n_GHz, list(levels),
-                          int(coupler_index), transmon_spec, bool(snail_in_fit), float(ng),
-                          int(ncut), fixed_couplings=fixed_couplings_GHz,
-                          fixed_coupler_GHz=fixed_coupler_GHz)
+        T = sorted(int(k) for k in dressed)
+        tries = [()]
+        if alpha_fallback and transmon_spec == "dressed":
+            tries += [(k,) for k in reversed(T)] + [tuple(T)]
+        for i, ba in enumerate(tries):
+            try:
+                bare = _calibrate(dressed, float(coupler_freq_GHz), lambdas, g_n_GHz,
+                                  list(levels), int(coupler_index), transmon_spec,
+                                  bool(snail_in_fit), float(ng), int(ncut),
+                                  fixed_couplings=fixed_couplings_GHz,
+                                  fixed_coupler_GHz=fixed_coupler_GHz, bare_alpha=ba)
+                break
+            except (RuntimeError, ValueError):
+                if i == len(tries) - 1:
+                    raise
+        alpha_spec = {int(k): ("bare" if (k in ba or transmon_spec == "bare") else "dressed")
+                      for k in T}
         targets = {"mode": "fixed_g" if fixed else "lambda",
                    "transmon_spec": transmon_spec, "snail_in_fit": bool(snail_in_fit),
+                   "alpha_spec": alpha_spec,
                    "transmons": {int(k): dict(v) for k, v in dressed.items()}}
         if not fixed:
             targets.update({"coupler_freq_GHz": float(coupler_freq_GHz),
@@ -709,8 +736,11 @@ def _static_H(transmons, coupler_freq_GHz, couplings_GHz, g_n_GHz, dims, c, ng, 
     return H
 
 
-def _dressed_observables(H, dims, c, transmon_modes) -> Dict[str, Any]:
-    """Dressed energies by maximum overlap with bare states; f01, alpha (GHz), lambda_i."""
+def _dressed_observables(H, dims, c, transmon_modes, optional_alpha=()) -> Dict[str, Any]:
+    """Dressed energies by maximum overlap with bare states; f01, alpha (GHz), lambda_i.
+
+    A transmon's |2> must be identifiable (weight >= 0.5) unless it is in optional_alpha
+    (its alpha is then reported only when identifiable), like the coupler's."""
     vals, vecs = np.linalg.eigh(H)
     n_modes = len(dims)
 
@@ -753,7 +783,7 @@ def _dressed_observables(H, dims, c, transmon_modes) -> Dict[str, Any]:
             try:
                 k2 = dressed(o2)
             except RuntimeError:
-                if k != c:
+                if k != c and k not in optional_alpha:
                     raise              # a transmon's |2> is a calibration target
                 k2 = None              # the coupler's is only reported: skip if ambiguous
             if k2 is not None:
@@ -765,8 +795,13 @@ def _dressed_observables(H, dims, c, transmon_modes) -> Dict[str, Any]:
 
 def _calibrate(spec, coupler_target, lambdas, g_n_GHz, dims, c, transmon_spec,
                snail_in_fit, ng, ncut, fixed_couplings=None,
-               fixed_coupler_GHz=None, exchange_GHz=None) -> Dict[str, Any]:
+               fixed_coupler_GHz=None, exchange_GHz=None, bare_alpha=(),
+               tol=1e-6) -> Dict[str, Any]:
     """Root-find the bare parameters against the dressed targets.
+
+    bare_alpha: transmons (dressed spec) whose alpha is held at its spec value as the BARE
+    anharmonicity; only their dressed f01 is a target (alpha_fallback in :meth:`calibrated`).
+    tol: largest accepted residual (GHz for frequencies, absolute for lambda).
 
     lambda mode (fixed_couplings None): unknowns (f01_i, alpha_i,) g_i, w_s; targets
     (dressed f01_i, alpha_i,) lambda_i and the dressed coupler frequency.
@@ -792,11 +827,16 @@ def _calibrate(spec, coupler_target, lambdas, g_n_GHz, dims, c, transmon_spec,
         raise ValueError("fixed couplings need the bare coupler frequency too")
     g_fit = dict(g_n_GHz) if snail_in_fit else {}
 
+    bare_alpha = tuple(int(k) for k in bare_alpha)
+
     def unpack(x):
         i = 0
         tr, gs = {}, {}
         for k in T:
-            if dressed_spec:
+            if dressed_spec and k in bare_alpha:
+                tr[k] = {"f01_GHz": x[i], "alpha_GHz": float(spec[k]["alpha_GHz"])}
+                i += 1
+            elif dressed_spec:
                 tr[k] = {"f01_GHz": x[i], "alpha_GHz": x[i + 1]}
                 i += 2
             else:
@@ -815,10 +855,12 @@ def _calibrate(spec, coupler_target, lambdas, g_n_GHz, dims, c, transmon_spec,
     def resid(x):
         tr, gs, ws = unpack(x)
         obs = _dressed_observables(_static_H(tr, ws, gs, g_fit, dims, c, ng, ncut),
-                                   dims, c, T)
+                                   dims, c, T, optional_alpha=bare_alpha)
         r = []
         for k in T:
-            if dressed_spec:
+            if dressed_spec and k in bare_alpha:
+                r.append(obs["f01_GHz"][k] - spec[k]["f01_GHz"])
+            elif dressed_spec:
                 r += [obs["f01_GHz"][k] - spec[k]["f01_GHz"],
                       obs["alpha_GHz"][k] - spec[k]["alpha_GHz"]]
             if not fixed and not exch:
@@ -830,7 +872,9 @@ def _calibrate(spec, coupler_target, lambdas, g_n_GHz, dims, c, transmon_spec,
     # seed: bare = dressed; g from the rotating-wave estimate lambda |Delta| / |n_01|
     x0 = []
     for k in T:
-        if dressed_spec:
+        if dressed_spec and k in bare_alpha:
+            x0.append(spec[k]["f01_GHz"])
+        elif dressed_spec:
             x0 += [spec[k]["f01_GHz"], spec[k]["alpha_GHz"]]
         if not fixed and not exch:
             _, n = transmon_spectrum(spec[k]["f01_GHz"], spec[k]["alpha_GHz"], dims[k],
@@ -847,11 +891,17 @@ def _calibrate(spec, coupler_target, lambdas, g_n_GHz, dims, c, transmon_spec,
             warnings.simplefilter("ignore")
             sol = root(resid, x, method="hybr", options={"xtol": 1e-14})
             err = float(np.max(np.abs(resid(sol.x))))
-        if err > 1e-9:
+        if not err <= tol:
             raise RuntimeError(f"calibration did not converge: residual {err:.3g} "
                                f"({sol.message})")
         x = sol.x
     tr, gs, ws = unpack(x)
+    if not fixed and not exch:
+        for k in T:     # a lambda target met with g ~ 0 is a degenerate-eigenvector artifact
+            if abs(float(lambdas.get(k, 0.0))) > 0 and abs(gs[k]) < 1e-5:
+                raise RuntimeError(f"transmon {k}: lambda target met only with |g| = "
+                                   f"{abs(gs[k]):.2g} GHz (dressed transmon and coupler "
+                                   f"targets degenerate): spurious solution")
     return {"transmons": {k: {kk: float(vv) for kk, vv in v.items()} for k, v in tr.items()},
             "couplings_GHz": {k: float(v) for k, v in gs.items()},
             "coupler_freq_GHz": float(ws), "residual": err}
