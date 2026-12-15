@@ -1,7 +1,7 @@
 # SNAIL_Solver — working rules for Claude
 
 Physics: charge-pumped SNAIL parametric coupler (Zhou thesis framework). Package `src/snail_solver`,
-drivers in `scripts/`, devices in `devices/`, results in `results/` (gitignored except READMEs).
+drivers in `scripts/`, devices in `devices/`, results in `results/` (gitignored entirely, READMEs included: they live only on disk).
 Python via `uv`; install optional extras with `uv pip install`, NOT `uv sync` (sync drops the CUDA jax extras).
 
 ## Running pipelines come first
