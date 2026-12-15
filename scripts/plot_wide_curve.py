@@ -50,16 +50,16 @@ def series(scan):
                "drag": get(C, "chirp+DRAG")}, f_p0, etas.pop()
 
 
-def main():
-    scan, stem = sys.argv[1], sys.argv[2]
-    keys = sys.argv[3].split(",") if len(sys.argv) > 3 else [k for k, _, _ in SERIES]
-    d, ys, f_p0, eta = series(scan)
+def style():
     plt.rcParams.update({"font.size": 8, "axes.edgecolor": INK2, "axes.labelcolor": INK,
                          "xtick.color": INK2, "ytick.color": INK2, "text.color": INK,
                          "mathtext.fontset": "dejavusans", "axes.linewidth": 0.6,
                          "xtick.major.width": 0.6, "ytick.major.width": 0.6,
                          "pdf.fonttype": 42})
-    fig, ax = plt.subplots(figsize=(7.2, 3.3))
+
+
+def draw(ax, d, ys, f_p0, keys, legend=True, best_note=True):
+    """The infidelity curves, pump-frequency top axis, spike markers and best point."""
     for key, label, col in SERIES:
         if key not in keys:
             continue
@@ -92,17 +92,28 @@ def main():
                 bbox=dict(boxstyle="circle,pad=0.25", fc=col, ec="none"))
         print(f"caption: marker {n} = w_p/2pi {f:.3f} GHz (delta {x:+.0f} MHz)")
 
-    yb = ys[keys[-1]]
-    best = int(np.nanargmin(yb))
-    m, e = f"{yb[best]:.1e}".split("e")
-    ax.annotate(f"Best: ${m}\\times10^{{{int(e)}}}$\nat {d[best]:+.0f} MHz".replace("-", "−"),
-                (d[best], yb[best]), (d[best] - 14, 2.2e-3), fontsize=7, ha="right",
-                color=INK2, va="center", zorder=1.7,
-                bbox=dict(boxstyle="square,pad=0.2", fc="white", ec="none"),
-                arrowprops=dict(arrowstyle="-", color=INK2, lw=0.5))
-    handles, _ = ax.get_legend_handles_labels()
-    ax.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, -0.2), ncol=len(handles),
-              frameon=False, handlelength=1.8, fontsize=7.5)
+    if best_note:                                # the best point, annotated
+        yb = ys[keys[-1]]
+        best = int(np.nanargmin(yb))
+        m, e = f"{yb[best]:.1e}".split("e")
+        ax.annotate(f"Best: ${m}\\times10^{{{int(e)}}}$\nat {d[best]:+.0f} MHz".replace("-", "−"),
+                    (d[best], yb[best]), (d[best] - 14, 2.2e-3), fontsize=7, ha="right",
+                    color=INK2, va="center", zorder=1.7,
+                    bbox=dict(boxstyle="square,pad=0.2", fc="white", ec="none"),
+                    arrowprops=dict(arrowstyle="-", color=INK2, lw=0.5))
+    if legend:
+        handles, _ = ax.get_legend_handles_labels()
+        ax.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, -0.2),
+                  ncol=len(handles), frameon=False, handlelength=1.8, fontsize=7.5)
+
+
+def main():
+    scan, stem = sys.argv[1], sys.argv[2]
+    keys = sys.argv[3].split(",") if len(sys.argv) > 3 else [k for k, _, _ in SERIES]
+    d, ys, f_p0, eta = series(scan)
+    style()
+    fig, ax = plt.subplots(figsize=(7.2, 3.3))
+    draw(ax, d, ys, f_p0, keys)
     # the peak drive |eta|_peak (held fixed across the scan) goes in the caption
     print(f"caption: peak drive |eta|_peak = {eta:g}")
     fig.savefig(stem + ".pdf", bbox_inches="tight")
