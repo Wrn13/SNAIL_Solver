@@ -45,16 +45,29 @@ push_out() {   # copy OUT (devices, jobs, rows so far) to every remote box
     done
 }
 
+# Box evacuation (scripts/evacuate_box.sh, 2026-12-15). $OUT/launch/moved lists the slots taken
+# off their box mid-run, one per line "<slot> <host> <dev> <session>". collect, launch_stage and
+# wait_stage re-read it on every call, so a driver that is already waiting follows a move made by
+# another process, and later stages of the same run keep the slot on its new box.
+slot_at() {    # slot_at SLOT -> "host dev" where SLOT's shards run now
+    local h d m
+    m=$(awk -v s="$1" '$1 == s {h = $2; d = $3} END {if (h != "") print h, d}' "$OUT/launch/moved" 2> /dev/null)
+    if [[ -n "$m" ]]; then echo "$m"; else IFS=: read -r h d _ <<< "$1"; echo "$h $d"; fi
+}
+
 collect() {    # only after every writer of the stage has exited
-    local h s sh dev w inc
-    for h in "${remote[@]}"; do
-        inc=()
-        for s in "${SLOTS[@]}"; do
-            IFS=: read -r sh dev w <<< "$s"
-            [[ "$sh" == "$h" ]] || continue
-            inc+=(--include="s${SLOT_FIRST[$s]}of${NSH}gpu.jsonl" --include="*_${h%%.*}_dev${dev}*")
-        done
-        rsync -a -u --include='*/' "${inc[@]}" --exclude='*' "$h:$PWD/$OUT/" "$OUT/" \
+    # Pull from each box only the shard files (and logs) of the slots that run there now.
+    local s h dev oh odev w
+    declare -A inc=()
+    for s in "${SLOTS[@]}"; do
+        IFS=: read -r oh odev w <<< "$s"
+        read -r h dev <<< "$(slot_at "$s")"
+        [[ "$h" == "$(hostname)" ]] && continue
+        inc[$h]+=" --include=s${SLOT_FIRST[$s]}of${NSH}gpu.jsonl --include=*_${oh%%.*}_dev${odev}*"
+    done
+    for h in "${!inc[@]}"; do
+        # shellcheck disable=SC2086
+        rsync -a -u --include='*/' ${inc[$h]} --exclude='*' "$h:$PWD/$OUT/" "$OUT/" \
             || echo "[$(ts)] collect failed: $h"
     done
 }
@@ -62,12 +75,13 @@ collect() {    # only after every writer of the stage has exited
 # launch_stage ST JOBS PREFIX  -> sets SESS (host:session); a slot whose session is still
 # alive is left running (resume after a driver restart)
 launch_stage() {
-    local ST=$1 J=$2 PREFIX=$3 s h dev w idx tag cmd n
+    local ST=$1 J=$2 PREFIX=$3 s h dev w idx tag cmd n oh odev
     SESS=()
     for s in "${SLOTS[@]}"; do
-        IFS=: read -r h dev w <<< "$s"
+        IFS=: read -r oh odev w <<< "$s"
+        read -r h dev <<< "$(slot_at "$s")"     # a slot evacuated earlier in this run stays moved
         idx=$(seq -s, "${SLOT_FIRST[$s]}" $((SLOT_FIRST[$s] + w - 1)))
-        tag=${ST}_${h%%.*}_dev$dev
+        tag=${ST}_${oh%%.*}_dev$odev
         n=${PREFIX}_$tag
         SESS+=("$h:$n")
         if [[ "$h" == "$(hostname)" ]]; then tmux has-session -t "$n" 2> /dev/null && continue
@@ -76,8 +90,8 @@ launch_stage() {
         cat > "$OUT/launch/$tag.sh" <<EOS
 #!/usr/bin/env bash
 cd $PWD || exit 1
-export CUDA_VISIBLE_DEVICES=$dev OMP_NUM_THREADS=1 PYTHONUNBUFFERED=1
-scripts/provenance.sh $OUT gpu_$tag -- "CUDA_VISIBLE_DEVICES=$dev $cmd" || exit 1
+export CUDA_VISIBLE_DEVICES=$dev OMP_NUM_THREADS=1 PYTHONUNBUFFERED=1 XLA_PYTHON_CLIENT_PREALLOCATE=false
+scripts/provenance.sh $OUT gpu_$tag -- "CUDA_VISIBLE_DEVICES=$dev XLA_PYTHON_CLIENT_PREALLOCATE=false $cmd" || exit 1
 exec $cmd > $OUT/logs/$tag.log 2>&1
 EOS
         if [[ "$h" == "$(hostname)" ]]; then tmux new-session -d -s "$n" "bash $OUT/launch/$tag.sh"
@@ -88,14 +102,18 @@ EOS
 }
 
 wait_stage() {  # wait_stage ST : until no session in SESS is alive
-    local ST=$1 left e h n
+    local ST=$1 left e h n m
     while :; do
         left=0
         for e in "${SESS[@]}"; do
             h=${e%%:*} n=${e#*:}
+            m=$(awk -v n="$n" '$4 == n {h = $2} END {if (h != "") print h}' "$OUT/launch/moved" 2> /dev/null)
+            [[ -n "$m" ]] && h=$m              # evacuated mid-stage: watch the new box
             if [[ "$h" == "$(hostname)" ]]; then tmux has-session -t "$n" 2> /dev/null && left=$((left + 1))
             else ssh "$h" "tmux has-session -t $n 2> /dev/null" && left=$((left + 1)); fi
         done
+        # evacuate_box.sh holds this marker from kill to relaunch: do not mistake that gap for the end
+        [[ -e "$OUT/launch/evacuating" ]] && left=$((left + 1))
         echo "[$(ts)] stage $ST: $left running"
         [[ $left == 0 ]] && break
         sleep 600
